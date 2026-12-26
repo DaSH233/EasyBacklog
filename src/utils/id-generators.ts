@@ -72,7 +72,9 @@ export async function generateNextDocId(core: Core): Promise<string> {
 			}
 			return files
 				.map((file) => {
-					const match = file.match(/doc-(\d+)/);
+					const relative = file.startsWith(`${backlogDir}/`) ? file.slice(backlogDir.length + 1) : file;
+					if (relative.split("/").some((part) => part.startsWith("."))) return null;
+					const match = basename(file).match(/doc-(\d+)/);
 					return match ? `doc-${match[1]}` : null;
 				})
 				.filter((id): id is string => id !== null);

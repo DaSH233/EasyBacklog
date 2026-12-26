@@ -5060,7 +5060,7 @@ addHelpSchema(docCmd.command("create <title>"), {
 	],
 })
 	.option("--content <content>", "initial Markdown body (defaults to the selected type's template)")
-	.option("-p, --path <path>")
+	.option("-p, --path <path>", "visible folder relative to docs (hidden folders are ignored on read)")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
 	.option("--status <status>", decisionStatusHelp.description)
 	.option("--superseded-by <docId>", "replacement decision document ID (empty to clear)")
@@ -5111,7 +5111,7 @@ addHelpSchema(docCmd.command("update <docId>"), {
 	.option("--title <title>", "update document title")
 	.option("--clear-content", "clear the existing document body")
 	.option("--content <content>", "replace document markdown content")
-	.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
+	.option("-p, --path <path>", "move under docs (absolute paths, .. and hidden folders are rejected)")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
 	.option("--status <status>", decisionStatusHelp.description)
 	.option("--superseded-by <docId>", "replacement decision document ID (empty to clear)")

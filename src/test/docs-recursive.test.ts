@@ -30,6 +30,30 @@ describe("Docs recursive listing and ID generation", () => {
 		await rm(TEST_DIR, { recursive: true, force: true });
 	});
 
+	for (const type of ["guide", "decision"] as const) {
+		it(`rejects hidden ${type} paths before creating or moving a document`, async () => {
+			const core = new Core(TEST_DIR);
+			try {
+				for (const path of [".private", "folder/.hidden", "folder\\.hidden"]) {
+					await expect(core.createDocumentFromInput({ title: "Hidden", type, path }, false)).rejects.toThrow(/hidden/i);
+				}
+				const doc = await core.createDocumentFromInput(
+					{ title: ".NET guide", type, path: "./v1.1", content: "original" },
+					false,
+				);
+				expect(doc.id).toBe("doc-1");
+				await expect(
+					core.updateDocumentFromInput({ id: doc.id, path: ".notes", content: "lost" }, false),
+				).rejects.toThrow(/hidden/i);
+				expect(await core.getDocument(doc.id)).toMatchObject({ path: doc.path, rawContent: "original", type });
+				expect((await core.filesystem.listDocuments()).map((d) => d.id)).toEqual([doc.id]);
+				expect((await core.createDocumentFromInput({ title: "Next" }, false)).id).toBe("doc-2");
+			} finally {
+				core.disposeContentStore();
+			}
+		});
+	}
+
 	it("lists and views documents from subdirectories and generates unique IDs", async () => {
 		const core = new Core(TEST_DIR);
 

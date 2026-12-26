@@ -22,6 +22,11 @@ export function normalizeDocumentSubPath(path?: string | null): string {
 		throw new Error("Document path cannot include traversal segments.");
 	}
 
+	const hidden = segments.find((segment) => segment.startsWith("."));
+	if (hidden) {
+		throw new Error(`Document path cannot include a hidden folder or file: ${hidden}. Use a visible path under docs.`);
+	}
+
 	return segments.join("/");
 }
 
