@@ -1,4 +1,6 @@
 {
+	"Acceptance criteria must be a single line. Add separate entries for separate items.": "每条验收标准只能占一行，请分条添加。",
+	"Definition of Done items must be a single line. Add separate entries for separate items.": "每条完成条件只能占一行，请分条添加。",
 	"Decisions": "决策",
 	"All decisions": "全部决策",
 	"New decision": "新建决策",

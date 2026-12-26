@@ -1,3 +1,4 @@
+import { normalizeChecklistText } from "../../utils/acceptance-criteria";
 import { useTranslation } from "../contexts/LanguageContext";
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../lib/api';
@@ -78,6 +79,11 @@ const Settings: React.FC = () => {
 			errors.defaultPort = 'Port must be between 1 and 65535';
 		}
 
+		try {
+			for (const item of config.definitionOfDone ?? []) normalizeChecklistText(item, "Definition of Done items");
+		} catch (error) {
+			errors.definitionOfDone = (error as Error).message;
+		}
 		setValidationErrors(errors);
 		return Object.keys(errors).length === 0;
 	};
@@ -269,10 +275,19 @@ const Settings: React.FC = () => {
 						<h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{t("Definition of Done Defaults")}</h2>
 						<p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{t("These checklist items are added to new tasks by default.")}</p>
 						<div className="space-y-3">
+							{validationErrors.definitionOfDone && <p role="alert" className="text-sm text-red-600">{t(validationErrors.definitionOfDone)}</p>}
 							{(config.definitionOfDone ?? []).map((item, index) => (
 								<div key={`definition-of-done-${index}`} className="flex items-center gap-2">
 									<input
 										type="text"
+										onPaste={(event) => {
+											try {
+												normalizeChecklistText(event.clipboardData.getData("text"), "Definition of Done items");
+											} catch (error) {
+												event.preventDefault();
+												setValidationErrors({ ...validationErrors, definitionOfDone: (error as Error).message });
+											}
+										}}
 										value={item}
 										onChange={(e) => {
 											const next = [...(config.definitionOfDone ?? [])];

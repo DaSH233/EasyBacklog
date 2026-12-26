@@ -1757,6 +1757,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
                 criteria={definitionOfDone}
                 onChange={setDefinitionOfDone}
                 label={t("Definition of Done")}
+                definition
                 preserveIndices
                 disableToggle={isCreateMode}
               />

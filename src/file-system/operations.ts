@@ -16,6 +16,7 @@ import { parseDocument, parseMilestone, parseTask, TaskDependenciesParseError } 
 import { serializeDocument, serializeTask } from "../markdown/serializer.ts";
 import { taskWithDetails } from "../markdown/task-body.ts";
 import type { BacklogConfig, Document, Milestone, Task, TaskListFilter } from "../types/index.ts";
+import { normalizeChecklistText } from "../utils/acceptance-criteria.ts";
 import type { BacklogConfigSource } from "../utils/backlog-directory.ts";
 import {
 	normalizeProjectBacklogDirectory,
@@ -2131,7 +2132,7 @@ ${description || `Milestone: ${title}`}`,
 		const normalizedConfig: BacklogConfig = {
 			...config,
 			...(this.configSource === "root" ? { backlogDirectory: this.resolvedBacklogDirName } : {}),
-			definitionOfDone: this.normalizeDefinitionOfDone(config.definitionOfDone),
+			definitionOfDone: this.normalizeDefinitionOfDone(config.definitionOfDone, true),
 		};
 		if (this.configSource === "folder") {
 			delete normalizedConfig.backlogDirectory;
@@ -2411,14 +2412,14 @@ ${description || `Milestone: ${title}`}`,
 		return changed ? escaped : undefined;
 	}
 
-	private normalizeDefinitionOfDone(definitionOfDone: unknown): string[] | undefined {
+	private normalizeDefinitionOfDone(definitionOfDone: unknown, validate = false): string[] | undefined {
 		if (!Array.isArray(definitionOfDone)) {
 			return undefined;
 		}
 
 		return definitionOfDone
 			.filter((item): item is string => typeof item === "string")
-			.map((item) => item.trim())
+			.map((item) => (validate ? normalizeChecklistText(item, "Definition of Done items") : item.trim()))
 			.filter((item) => item.length > 0);
 	}
 }

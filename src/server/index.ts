@@ -1087,15 +1087,13 @@ export class BacklogServer {
 		const acceptanceCriteria = Array.isArray(payload.acceptanceCriteriaItems)
 			? payload.acceptanceCriteriaItems
 					.map((item: { text?: string; checked?: boolean }) => ({
-						text: String(item?.text ?? "").trim(),
+						text: String(item?.text ?? ""),
 						checked: Boolean(item?.checked),
 					}))
 					.filter((item: { text: string }) => item.text.length > 0)
 			: [];
 		const definitionOfDoneAdd = Array.isArray(payload.definitionOfDoneAdd)
-			? payload.definitionOfDoneAdd
-					.map((item: unknown) => String(item ?? "").trim())
-					.filter((item: string) => item.length > 0)
+			? payload.definitionOfDoneAdd.map((item: unknown) => String(item ?? "")).filter((item: string) => item.length > 0)
 			: [];
 		const disableDefinitionOfDoneDefaults = Boolean(payload.disableDefinitionOfDoneDefaults);
 
@@ -1340,15 +1338,20 @@ export class BacklogServer {
 		if ("acceptanceCriteriaItems" in updates && Array.isArray(updates.acceptanceCriteriaItems)) {
 			updateInput.acceptanceCriteria = updates.acceptanceCriteriaItems
 				.map((item: { text?: string; checked?: boolean }) => ({
-					text: String(item?.text ?? "").trim(),
+					text: String(item?.text ?? ""),
 					checked: Boolean(item?.checked),
 				}))
 				.filter((item: { text: string }) => item.text.length > 0);
 		}
 
-		if ("definitionOfDoneAdd" in updates && Array.isArray(updates.definitionOfDoneAdd)) {
+		if ("addDefinitionOfDone" in updates && Array.isArray(updates.addDefinitionOfDone)) {
+			updateInput.addDefinitionOfDone = updates.addDefinitionOfDone.map((item: { text?: string }) => ({
+				text: String(item?.text ?? ""),
+				checked: false,
+			}));
+		} else if ("definitionOfDoneAdd" in updates && Array.isArray(updates.definitionOfDoneAdd)) {
 			updateInput.addDefinitionOfDone = updates.definitionOfDoneAdd
-				.map((item: unknown) => ({ text: String(item ?? "").trim(), checked: false }))
+				.map((item: unknown) => ({ text: String(item ?? ""), checked: false }))
 				.filter((item: { text: string }) => item.text.length > 0);
 		}
 
@@ -1827,7 +1830,9 @@ export class BacklogServer {
 							valid = typeof value === "string" && !/[\r\n\u2028\u2029]/.test(value);
 							break;
 						case "definitionOfDone":
-							valid = Array.isArray(value) && value.every((item) => typeof item === "string");
+							valid =
+								Array.isArray(value) &&
+								value.every((item) => typeof item === "string" && !/[\r\n\u2028\u2029]/.test(item));
 							break;
 						case "defaultPort":
 							valid = Number.isInteger(value) && value >= 1 && value <= 65535;

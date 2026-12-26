@@ -72,6 +72,15 @@ describe("MCP Definition of Done default tools", () => {
 		expect(reloaded.definitionOfDone).toEqual(["Run tests", "Update docs"]);
 	});
 
+	it("rejects line breaks in defaults before persisting any item", async () => {
+		const before = (await loadConfigOrThrow(server)).definitionOfDone;
+		const result = await server.testInterface.callTool({
+			params: { name: "definition_of_done_defaults_upsert", arguments: { items: ["Valid", "Invalid\n"] } },
+		});
+		expect(result.isError).toBe(true);
+		expect((await loadConfigOrThrow(server)).definitionOfDone).toEqual(before);
+	});
+
 	it("applies updated project defaults to task creation and supports per-task override behavior", async () => {
 		await server.testInterface.callTool({
 			params: {
@@ -155,7 +164,7 @@ describe("MCP Definition of Done default tools", () => {
 		expect(reloaded.definitionOfDone).toEqual(["Run unit, integration, and e2e tests"]);
 	});
 
-	it("round-trips quoted and multiline DoD defaults without injecting config keys", async () => {
+	it("rejects multiline DoD defaults without injecting config keys", async () => {
 		const injectedKeyPayload = 'Validate "dark mode"\nonStatusChange: "echo pwned"';
 		const result = await server.testInterface.callTool({
 			params: {
@@ -166,15 +175,11 @@ describe("MCP Definition of Done default tools", () => {
 			},
 		});
 
-		expect(result.isError).toBeUndefined();
-		expect(getText(result.content)).toContain('1. Validate "dark mode"');
-
+		expect(result.isError).toBe(true);
 		const reloaded = await loadConfigOrThrow(server);
-		expect(reloaded.definitionOfDone).toEqual([injectedKeyPayload]);
+		expect(reloaded.definitionOfDone ?? []).toEqual([]);
 		expect(reloaded.onStatusChange).toBeUndefined();
-
 		const configText = await Bun.file(server.filesystem.configFilePath).text();
-		expect(configText).toContain(String.raw`Validate \"dark mode\"\nonStatusChange: \"echo pwned\"`);
 		expect(configText).not.toContain('\nonStatusChange: "echo pwned"');
 	});
 

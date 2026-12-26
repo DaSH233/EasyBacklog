@@ -15,10 +15,11 @@ export const definitionOfDoneDefaultsUpsertSchema: JsonSchema = {
 			items: {
 				type: "string",
 				maxLength: 500,
+				preserveWhitespace: true,
 			},
 			maxItems: 100,
 			description:
-				"Project-level Definition of Done defaults (replaces existing defaults). New tasks inherit these unless disabled. Items must not contain commas.",
+				"Project-level Definition of Done defaults (replaces existing defaults). New tasks inherit these unless disabled. Items must be single lines without commas.",
 		},
 	},
 	required: ["items"],

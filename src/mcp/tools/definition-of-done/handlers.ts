@@ -1,3 +1,4 @@
+import { normalizeChecklistText } from "../../../utils/acceptance-criteria.ts";
 import { BacklogToolError } from "../../errors/mcp-errors.ts";
 import type { McpServer } from "../../server.ts";
 import type { CallToolResult } from "../../types.ts";
@@ -49,7 +50,9 @@ export class DefinitionOfDoneHandlers {
 
 	async upsertDefaults(args: DefinitionOfDoneDefaultsUpsertArgs): Promise<CallToolResult> {
 		const config = await this.loadConfigOrThrow();
-		const nextDefaults = normalizeDefinitionOfDoneDefaults(args.items);
+		const nextDefaults = args.items
+			.map((item) => normalizeChecklistText(item, "Definition of Done items"))
+			.filter(Boolean);
 
 		await this.core.filesystem.saveConfig({
 			...config,
