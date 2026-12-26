@@ -420,6 +420,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			? (["status", "type", "priority", "project", "create", "cancel"] as const)
 			: (["status", "type", "priority", "create", "cancel"] as const);
 		const controller = new TaskComposerController(options.statuses);
+		const initialValues = { ...controller.values };
 		let settled = false;
 		let pickerOpen = false;
 		let activeField: TaskComposerField = "title";
@@ -830,12 +831,34 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			}
 		};
 
-		const cancel = () => {
-			if (!pickerOpen && !controller.submitting) finish(null);
+		const cancel = async () => {
+			if (settled || pickerOpen || controller.submitting) return;
+			syncInputs();
+			const edited = (Object.keys(initialValues) as (keyof TaskComposerValues)[]).some(
+				(field) => initialValues[field] !== controller.values[field],
+			);
+			if (edited) {
+				pickerOpen = true;
+				const field = activeField;
+				if (field === "title" || field === "description" || field === "dueDate")
+					cancelInputIfReading(widgets[field] as TextboxInterface);
+				const discard = await openConfirmPopup({
+					screen: options.screen,
+					title: "Unsaved changes",
+					message: "Discard your changes?",
+				});
+				pickerOpen = false;
+				if (!discard) {
+					applyLayout();
+					focusField(field);
+					return;
+				}
+			}
+			finish(null);
 		};
 
 		escapeHandler = () => {
-			cancel();
+			void cancel();
 			return false;
 		};
 		popup.key(["escape"], escapeHandler);
@@ -1013,7 +1036,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			void submit();
 		});
 		cancelAction.key(["enter", "space"], () => {
-			cancel();
+			void cancel();
 			return false;
 		});
 		cancelAction.on("click", cancel);

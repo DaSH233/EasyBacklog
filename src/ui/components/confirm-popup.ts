@@ -1,5 +1,5 @@
 import type { ScreenInterface } from "neo-neo-bblessed";
-import { box } from "neo-neo-bblessed";
+import { scrollablebox } from "neo-neo-bblessed";
 import { createPopupChrome } from "./filter-popup.ts";
 
 export async function openConfirmPopup(options: {
@@ -19,12 +19,16 @@ export async function openConfirmPopup(options: {
 			height: options.message.length > 70 ? 13 : 10,
 		});
 
-		const content = box({
+		const content = scrollablebox({
+			scrollable: true,
+			keys: true,
+			mouse: true,
+			alwaysScroll: true,
 			parent: popup,
-			top: "center",
+			top: 0,
 			left: 1,
 			right: 1,
-			height: options.message.length > 70 ? 6 : 3,
+			bottom: 2,
 			align: "center",
 			content: options.message,
 			tags: true,
@@ -39,6 +43,15 @@ export async function openConfirmPopup(options: {
 			resolve(value);
 		};
 
+		const scrollable = content as unknown as { scroll: (offset: number) => void };
+		popup.key(["up"], () => {
+			scrollable.scroll(-1);
+			options.screen.render();
+		});
+		popup.key(["down"], () => {
+			scrollable.scroll(1);
+			options.screen.render();
+		});
 		popup.key(["escape", "n", "N"], () => {
 			finish(false);
 			return false;
