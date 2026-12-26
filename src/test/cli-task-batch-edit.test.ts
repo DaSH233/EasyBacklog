@@ -144,7 +144,18 @@ describe("task edit with several task IDs", () => {
 		expect(output).toContain("Cannot edit 2 tasks without any field flag");
 	});
 
-	it("fails an ambiguous ID closed and still edits the rest of the batch", async () => {
+	it("checks dependencies on every task before completing any task, even with --force", async () => {
+		const result = await $`bun ${CLI_PATH} task edit task-1 task-2 -s Done --add-dep task-2 --force`
+			.cwd(TEST_DIR)
+			.nothrow()
+			.quiet();
+		expect(result.exitCode).not.toBe(0);
+		const core = new Core(TEST_DIR);
+		for (const id of ["task-1", "task-2"])
+			expect(await core.filesystem.loadTask(id)).toMatchObject({ status: "To Do", dependencies: [] });
+	});
+
+	it("does not complete a batch containing an ambiguous ID", async () => {
 		const core = new Core(TEST_DIR);
 		// A zero-padded second file makes TASK-1 match two files, so no lookup may pick a winner.
 		await Bun.write(
@@ -166,7 +177,7 @@ describe("task edit with several task IDs", () => {
 		expect(result.exitCode).not.toBe(0);
 		const output = `${result.stdout.toString()}${result.stderr.toString()}`;
 		expect(output.toLowerCase()).toContain("ambiguous");
-		expect((await core.filesystem.loadTask("task-2"))?.status).toBe("Done");
+		expect((await core.filesystem.loadTask("task-2"))?.status).toBe("To Do");
 	});
 
 	it("counts a repeated ID once", async () => {
@@ -207,6 +218,6 @@ describe("task edit with several task IDs", () => {
 		expect(result.exitCode).not.toBe(0);
 		const output = `${result.stdout.toString()}${result.stderr.toString()}`;
 		expect(output).toContain("JIRA-1");
-		expect((await new Core(TEST_DIR).filesystem.loadTask("task-1"))?.status).toBe("Done");
+		expect((await new Core(TEST_DIR).filesystem.loadTask("task-1"))?.status).toBe("To Do");
 	});
 });

@@ -7,6 +7,7 @@ import {
 	generateMilestoneGroupedBoard,
 } from "../board.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
+import { needsCompletionOverride } from "../core/task-completion.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
@@ -1672,6 +1673,21 @@ export async function renderBoardTui(
 			return settle;
 		};
 
+		const confirmCompletion = async (ids: string[], target: string) => {
+			const open = currentTasks.filter(
+				(task) =>
+					ids.includes(task.id) && needsCompletionOverride(task, target, configuredWorkflowStatuses, task.status),
+			);
+			if (!open.length) return undefined;
+			return runWithModalGuard(() =>
+				openConfirmPopup({
+					screen,
+					title: "Unchecked items",
+					message: `Move ${open.length} task(s) to ${target} with unchecked items?`,
+				}),
+			);
+		};
+
 		/** Confirm a move with recruited tasks: the whole set lands as one block at the preview position. */
 		const performSetMove = async () => {
 			if (!moveOp || movePending) return;
@@ -1707,7 +1723,14 @@ export async function renderBoardTui(
 				const core = await getCore();
 				const config = await core.fs.loadConfig();
 
+				const force = await confirmCompletion(taskIds, targetStatus);
+				if (force === false) {
+					moveOp = null;
+					renderView();
+					return;
+				}
 				const { movedTasks, changedTasks, failures } = await core.moveTasksToStatus({
+					...(force && { force }),
 					taskIds,
 					targetStatus,
 					orderedTaskIds,
@@ -1787,7 +1810,14 @@ export async function renderBoardTui(
 				const config = await core.fs.loadConfig();
 
 				// Persist the move using core API
+				const force = await confirmCompletion([taskId], targetStatus);
+				if (force === false) {
+					moveOp = null;
+					renderView();
+					return;
+				}
 				const { updatedTask, changedTasks } = await core.reorderTask({
+					...(force && { force }),
 					taskId,
 					targetStatus,
 					orderedTaskIds,

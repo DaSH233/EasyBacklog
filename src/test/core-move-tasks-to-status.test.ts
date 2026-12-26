@@ -85,7 +85,7 @@ describe("Core.moveTasksToStatus", () => {
 		expect(second?.ordinal).toBeGreaterThan(first?.ordinal ?? 0);
 	});
 
-	it("moves the tasks that resolve and reports the ones that do not", async () => {
+	it("refuses a completion batch when any task cannot be resolved", async () => {
 		await createTasks([["task-1", "To Do", 1000]]);
 
 		const result = await core.moveTasksToStatus({
@@ -94,10 +94,10 @@ describe("Core.moveTasksToStatus", () => {
 			autoCommit: false,
 		});
 
-		expect(result.movedTasks.map((task) => task.id)).toEqual(["TASK-1"]);
+		expect(result.movedTasks.map((task) => task.id)).toEqual([]);
 		expect(result.failures).toHaveLength(1);
 		expect(result.failures[0]?.taskId).toBe("task-404");
-		expect((await core.filesystem.loadTask("task-1"))?.status).toBe("Done");
+		expect((await core.filesystem.loadTask("task-1"))?.status).toBe("To Do");
 	});
 
 	it("ignores a repeated task ID", async () => {
@@ -361,11 +361,11 @@ describe("Core.moveTasksToStatus", () => {
 				autoCommit: false,
 			});
 
-			// The ambiguous ID is reported on its own; the unambiguous one still moves.
-			expect(batch.movedTasks.map((task) => task.id)).toEqual(["TASK-2"]);
+			// An unresolved ID prevents partial completion of the batch.
+			expect(batch.movedTasks).toEqual([]);
 			expect(batch.failures.map((failure) => failure.taskId)).toEqual(["task-1"]);
 			expect(batch.failures[0]?.reason).toContain("ambiguous");
-			expect((await core.filesystem.loadTask("task-2"))?.status).toBe("Done");
+			expect((await core.filesystem.loadTask("task-2"))?.status).toBe("To Do");
 
 			await expect(
 				core.reorderTask({

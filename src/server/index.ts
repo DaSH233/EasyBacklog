@@ -19,6 +19,7 @@ import { buildMilestoneMatchKeys, keySetsIntersect } from "../core/milestones.ts
 import { loadProjectOverview } from "../core/overview.ts";
 import type { SearchService } from "../core/search-service.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
+import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { isCreateLockError, isTaskLockError } from "../file-system/operations.ts";
 import {
@@ -273,6 +274,12 @@ export async function findNextAvailablePort(startPort: number, maxPort = MAX_POR
 			return port;
 		}
 	}
+	return null;
+}
+
+function taskWriteProblem(error: unknown): Response | null {
+	if (error instanceof TaskCompletionConflict)
+		return Response.json({ error: error.reason, code: "TASK_COMPLETION", unchecked: error.unchecked }, { status: 409 });
 	return null;
 }
 
@@ -569,7 +576,8 @@ export class BacklogServer {
 						GET: async () => await this.handleListDrafts(),
 					},
 					"/api/drafts/:id/promote": {
-						POST: async (req: Request & { params: { id: string } }) => await this.handlePromoteDraft(req.params.id),
+						POST: async (req: Request & { params: { id: string } }) =>
+							await this.handlePromoteDraft(req.params.id, req),
 					},
 					"/api/milestones": {
 						GET: async () => await this.handleListMilestones(),
@@ -1114,6 +1122,7 @@ export class BacklogServer {
 				typeof payload.milestone === "string" ? await this.resolveMilestoneInput(payload.milestone) : undefined;
 
 			const { task: createdTask } = await this.core.createTaskFromInput({
+				force: payload.force === true,
 				title: payload.title,
 				dueDate: dueDate.value ?? undefined,
 				description: payload.description,
@@ -1137,6 +1146,8 @@ export class BacklogServer {
 			});
 			return Response.json(createdTask, { status: 201 });
 		} catch (error) {
+			const problem = taskWriteProblem(error);
+			if (problem) return problem;
 			if (isCreateLockError(error)) {
 				const message = error instanceof Error ? error.message : "Failed to create task";
 				return Response.json({ error: message }, { status: 409 });
@@ -1238,7 +1249,7 @@ export class BacklogServer {
 		const dueDate = parseDueDatePayload(updates.dueDate, true);
 		if (!dueDate.ok) return Response.json({ error: dueDate.error }, { status: 400 });
 
-		const updateInput: TaskUpdateInput = {};
+		const updateInput: TaskUpdateInput = { force: updates.force === true };
 		if ("expectedRevision" in updates) {
 			if (typeof updates.expectedRevision !== "string" || !updates.expectedRevision) {
 				return Response.json({ error: "expectedRevision must be a non-empty string." }, { status: 400 });
@@ -1374,6 +1385,8 @@ export class BacklogServer {
 				: await this.core.updateTaskFromInput(taskId, updateInput);
 			return Response.json(updatedTask);
 		} catch (error) {
+			const problem = taskWriteProblem(error);
+			if (problem) return problem;
 			if (error instanceof RecordChangedError) {
 				return Response.json({ error: error.message, code: "TASK_CHANGED" }, { status: 409 });
 			}
@@ -1903,14 +1916,17 @@ export class BacklogServer {
 		}
 	}
 
-	private async handlePromoteDraft(draftId: string): Promise<Response> {
+	private async handlePromoteDraft(draftId: string, req?: Request): Promise<Response> {
 		try {
-			const success = await this.core.promoteDraft(draftId);
+			const force = (await req?.json().catch(() => null))?.force === true;
+			const success = await this.core.promoteDraft(draftId, undefined, force);
 			if (!success) {
 				return Response.json({ error: "Draft not found" }, { status: 404 });
 			}
 			return Response.json({ success: true });
 		} catch (error) {
+			const problem = taskWriteProblem(error);
+			if (problem) return problem;
 			console.error("Error promoting draft:", error);
 			if (isCreateLockError(error) || isAmbiguousIdError(error) || isTaskLockError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
@@ -2135,6 +2151,7 @@ export class BacklogServer {
 			}
 
 			const { updatedTask, changedTasks } = await this.core.reorderTask({
+				force: body.force === true,
 				taskId,
 				targetStatus,
 				orderedTaskIds,
@@ -2144,6 +2161,8 @@ export class BacklogServer {
 
 			return Response.json({ success: true, task: taskRow(updatedTask), changedTasks: changedTasks.map(taskRow) });
 		} catch (error) {
+			const problem = taskWriteProblem(error);
+			if (problem) return problem;
 			const message = error instanceof Error ? error.message : "Failed to reorder task";
 			if (isAmbiguousTaskIdError(error)) {
 				return Response.json({ error: message }, { status: 409 });
@@ -2178,6 +2197,7 @@ export class BacklogServer {
 			}
 
 			const { movedTasks, changedTasks, failures } = await this.core.moveTasksToStatus({
+				force: body.force === true,
 				taskIds,
 				targetStatus,
 				targetMilestone,
@@ -2191,6 +2211,8 @@ export class BacklogServer {
 				failures,
 			});
 		} catch (error) {
+			const problem = taskWriteProblem(error);
+			if (problem) return problem;
 			const message = error instanceof Error ? error.message : "Failed to move tasks";
 			const isValidationError = message.includes("required");
 			if (!isValidationError) {

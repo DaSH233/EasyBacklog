@@ -1,7 +1,7 @@
 import { useTranslation } from "../contexts/LanguageContext";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type Milestone, type Task } from '../../types';
-import { apiClient, type ReorderTaskPayload } from '../lib/api';
+import { apiClient, CompletionCancelled, type ReorderTaskPayload } from '../lib/api';
 import { buildLanes, DEFAULT_LANE_KEY, groupTasksByLaneAndStatus, type LaneMode, sortTasksForStatus } from '../lib/lanes';
 import { collectAvailableLabels, labelsToLower } from '../../utils/label-filter';
 import { buildMilestoneAliasMap, canonicalizeMilestoneValue, collectArchivedMilestoneKeys, milestoneKey } from '../../core/milestones';
@@ -283,6 +283,7 @@ const Board: React.FC<BoardProps> = ({
         onTasksUpdated(movedTasks, requestTask);
       } else if (onRefreshData) await onRefreshData();
     } catch (err) {
+      if (err instanceof CompletionCancelled) return;
       setUpdateError(err instanceof Error ? err.message : 'Failed to move tasks');
     }
   };
@@ -296,6 +297,7 @@ const Board: React.FC<BoardProps> = ({
       }
       setUpdateError(null);
     } catch (err) {
+      if (err instanceof CompletionCancelled) return;
       setUpdateError(err instanceof Error ? err.message : 'Failed to update task');
     }
   };
@@ -310,6 +312,7 @@ const Board: React.FC<BoardProps> = ({
       } else if (onRefreshData) await onRefreshData();
       setUpdateError(null);
     } catch (err) {
+      if (err instanceof CompletionCancelled) return;
       setUpdateError(err instanceof Error ? err.message : 'Failed to reorder task');
     }
   };

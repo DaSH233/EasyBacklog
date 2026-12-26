@@ -23,6 +23,21 @@ describe("Web API request deadlines", () => {
 		expect(signals.every((signal) => !signal.aborted)).toBe(true);
 	});
 
+	it("does not retry a draft promotion after an uncertain write", async () => {
+		let calls = 0;
+		globalThis.fetch = Object.assign(
+			async () => {
+				calls++;
+				return Response.json({ error: "Commit failed after promotion" }, { status: 500 });
+			},
+			{ preconnect: originalFetch.preconnect },
+		);
+		await expect(new ApiClient({ retries: 3 }).promoteDraft("DRAFT-1")).rejects.toThrow(
+			"Commit failed after promotion",
+		);
+		expect(calls).toBe(1);
+	});
+
 	it("still aborts a request that exceeds its configured deadline", async () => {
 		globalThis.fetch = Object.assign(
 			(_input: Parameters<typeof fetch>[0], init?: RequestInit) =>

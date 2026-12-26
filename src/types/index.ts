@@ -76,6 +76,7 @@ export interface Task {
 	readonly rowSummary?: {
 		openQuestion?: { question: TaskQuestion; more: number };
 		decisionReferences?: string[];
+		hasUncheckedItems?: boolean;
 		acceptance: { checked: number; total: number } | null;
 	};
 	readonly rawContent?: string; // Raw markdown content without frontmatter (read-only: do not modify directly)
@@ -146,6 +147,7 @@ export function isReadOnlyTask(task: Task): boolean {
 }
 
 export interface TaskCreateInput {
+	force?: boolean;
 	title: string;
 	dueDate?: string;
 	description?: string;
@@ -172,6 +174,7 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	force?: boolean;
 	expectedRevision?: string;
 	title?: string;
 	dueDate?: string | null;

@@ -35,6 +35,7 @@ function toAcceptanceCriteriaEntries(values: string[] | undefined) {
 
 export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 	const updateInput: TaskUpdateInput = {};
+	if (args.force === true) updateInput.force = true;
 
 	if (typeof args.title === "string") {
 		updateInput.title = args.title;

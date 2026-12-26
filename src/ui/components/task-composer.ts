@@ -1,11 +1,13 @@
 import type { BoxInterface, ScreenInterface, TextboxInterface } from "neo-neo-bblessed";
 import { box, textarea, textbox } from "neo-neo-bblessed";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
+import { TaskCompletionConflict } from "../../core/task-completion.ts";
 import type { Task, TaskCreateInput } from "../../types/index.ts";
 import { normalizeDueDate } from "../../utils/due-date.ts";
 import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { getProjectValues } from "../../utils/project-config.ts";
 import { getTaskTypeValues } from "../../utils/task-type-config.ts";
+import { openConfirmPopup } from "./confirm-popup.ts";
 import {
 	createPopupChrome,
 	createScrollableViewport,
@@ -359,7 +361,10 @@ export class TaskComposerController {
 		this.values = createTaskComposerValues(statuses);
 	}
 
-	async create(persist: (input: TaskCreateInput) => Promise<Task>): Promise<Task | null> {
+	async create(
+		persist: (input: TaskCreateInput) => Promise<Task>,
+		confirm?: (message: string) => Promise<boolean>,
+	): Promise<Task | null> {
 		if (this.submitting) return null;
 		this.error = "";
 		let input: TaskCreateInput;
@@ -372,7 +377,13 @@ export class TaskComposerController {
 
 		this.submitting = true;
 		try {
-			return await persist(input);
+			try {
+				return await persist(input);
+			} catch (error) {
+				if (!(error instanceof TaskCompletionConflict) || !confirm) throw error;
+				if (!(await confirm(error.prompt))) return null;
+				return await persist({ ...input, force: true });
+			}
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : "Task creation failed.";
 			return null;
@@ -773,7 +784,9 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			syncInputs();
 			errorBox.setContent(" Creating task...");
 			options.screen.render();
-			const task = await controller.create(options.persist);
+			const task = await controller.create(options.persist, (message) =>
+				openConfirmPopup({ screen: options.screen, title: "Unchecked items", message }),
+			);
 			if (task) {
 				finish(task);
 				return;

@@ -168,6 +168,10 @@ export function generateTaskCreateSchema(config: BacklogConfig): JsonSchema {
 	return {
 		type: "object",
 		properties: {
+			force: {
+				type: "boolean",
+				description: "Override unchecked items on completion only with explicit user approval. Never infer approval.",
+			},
 			title: {
 				type: "string",
 				minLength: 1,
@@ -292,6 +296,10 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 				type: "string",
 				minLength: 1,
 				maxLength: 50,
+			},
+			force: {
+				type: "boolean",
+				description: "Override unchecked items on completion only with explicit user approval. Never infer approval.",
 			},
 			title: {
 				type: "string",

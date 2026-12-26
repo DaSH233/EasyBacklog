@@ -2,6 +2,7 @@ import type { DecisionAction, DecisionHistory } from "../../core/decisions.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
 import type { ProjectOverviewData } from "../../core/overview.ts";
 import type { TaskStatistics } from "../../core/statistics.ts";
+import type { TaskCompletionConflict } from "../../core/task-completion.ts";
 import type { TaskDetail } from "../../core/task-detail.ts";
 import type {
 	BacklogConfig,
@@ -96,6 +97,8 @@ export interface InitializationStatus {
 }
 
 // Enhanced error types for better error handling
+export class CompletionCancelled extends Error {}
+
 export class ApiError extends Error {
 	constructor(
 		message: string,
@@ -134,7 +137,10 @@ async function toApiError(response: Response, fallbackMessage: string): Promise<
 	return new ApiError(message, response.status, response.statusText, data);
 }
 
-export function hasConflictCode(error: unknown, code: "TASK_CHANGED" | "DOCUMENT_CHANGED"): boolean {
+export function hasConflictCode(
+	error: unknown,
+	code: "TASK_CHANGED" | "DOCUMENT_CHANGED" | "TASK_COMPLETION",
+): boolean {
 	return (
 		error instanceof ApiError &&
 		error.status === 409 &&
@@ -347,32 +353,56 @@ export class ApiClient {
 		return this.fetchJson<TaskDetail>(`${API_BASE}/task/${encodeURIComponent(id)}`);
 	}
 
+	private async writeTask<T>(url: string, method: string, body: object): Promise<T> {
+		// A failed response may follow a successful write. Only a confirmed preflight refusal may be retried.
+		const send = async (data: object): Promise<T> =>
+			(await this.fetchWithoutRetry(url, { method, body: JSON.stringify(data) })).json();
+		try {
+			return await send(body);
+		} catch (error) {
+			if (!(error instanceof ApiError) || !hasConflictCode(error, "TASK_COMPLETION") || typeof window === "undefined")
+				throw error;
+			const zh = document.documentElement.lang === "zh-CN";
+			const question = zh ? "有未勾选的验收项或完成条件，仍要完成吗？" : "Complete with unchecked items?";
+			const { unchecked } = error.data as Pick<TaskCompletionConflict, "unchecked">;
+			const details =
+				zh && unchecked?.length
+					? unchecked
+							.map(({ id, acceptanceCriteria, definitionOfDone }) => {
+								const labels = [];
+								if (acceptanceCriteria.length) labels.push(`验收项 ${acceptanceCriteria.join("、")}`);
+								if (definitionOfDone.length) labels.push(`完成条件 ${definitionOfDone.join("、")}`);
+								return `${id} — ${labels.join("，")}`;
+							})
+							.join("\n")
+					: error.message;
+			if (!window.confirm(`${details}\n${question}`)) throw new CompletionCancelled();
+			return send({ ...body, force: true });
+		}
+	}
+
+	async promoteDraft(id: string) {
+		return this.writeTask<{ success: boolean }>(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`, "POST", {});
+	}
+
 	async createTask(task: Omit<Task, "id" | "createdDate">): Promise<Task> {
-		return this.fetchJson<Task>(`${API_BASE}/tasks`, {
-			method: "POST",
-			body: JSON.stringify(task),
-		});
+		return this.writeTask<Task>(`${API_BASE}/tasks`, "POST", task);
 	}
 
 	async updateTask(id: string, updates: TaskUpdateRequest): Promise<Task> {
-		return this.fetchJson<Task>(`${API_BASE}/tasks/${id}`, {
-			method: "PUT",
-			body: JSON.stringify(updates),
-		});
+		return this.writeTask<Task>(`${API_BASE}/tasks/${id}`, "PUT", updates);
 	}
 
 	async reorderTask(payload: ReorderTaskPayload): Promise<{ success: boolean; task: Task; changedTasks: Task[] }> {
-		return this.fetchJson<{ success: boolean; task: Task; changedTasks: Task[] }>(`${API_BASE}/tasks/reorder`, {
-			method: "POST",
-			body: JSON.stringify(payload),
-		});
+		return this.writeTask<{ success: boolean; task: Task; changedTasks: Task[] }>(
+			`${API_BASE}/tasks/reorder`,
+			"POST",
+			payload,
+		);
 	}
 
 	async moveTasks(payload: MoveTasksPayload): Promise<MoveTasksResult> {
-		return this.fetchJson<MoveTasksResult>(`${API_BASE}/tasks/move`, {
-			method: "POST",
-			body: JSON.stringify(payload),
-		});
+		return this.writeTask<MoveTasksResult>(`${API_BASE}/tasks/move`, "POST", payload);
 	}
 
 	// Not retried, for the same reason demote is not: the second attempt would target a task the

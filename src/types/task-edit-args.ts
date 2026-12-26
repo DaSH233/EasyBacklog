@@ -1,4 +1,5 @@
 export interface TaskEditArgs {
+	force?: boolean;
 	title?: string;
 	dueDate?: string | null;
 	description?: string;

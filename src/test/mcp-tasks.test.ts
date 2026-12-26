@@ -131,6 +131,32 @@ describe("MCP task tools (MVP)", () => {
 		}
 	});
 
+	it("exposes incremental edits and requires a deliberate completion override", async () => {
+		const call = (name: string, args: Record<string, unknown>) =>
+			mcpServer.testInterface.callTool({ params: { name, arguments: args } });
+		await call("task_create", { title: "First" });
+		await call("task_create", { title: "Second", acceptanceCriteria: ["Open"], modifiedFiles: ["a"] });
+		const id = "TASK-2";
+		const change = {
+			id,
+			addDependencies: ["TASK-1"],
+			addModifiedFiles: ["b"],
+			removeModifiedFiles: ["a"],
+			status: "Done",
+		};
+		const refused = await call("task_edit", change);
+		expect(refused.isError).toBe(true);
+		expect(getText(refused.content)).toContain("acceptanceCriteriaCheck");
+		expect(getText(refused.content)).toContain("explicit user approval");
+		expect((await mcpServer.filesystem.loadTask(id))?.modifiedFiles).toEqual(["a"]);
+		expect((await call("task_edit", { ...change, force: true })).isError).not.toBe(true);
+		expect(await mcpServer.filesystem.loadTask(id)).toMatchObject({
+			status: "Done",
+			dependencies: ["TASK-1"],
+			modifiedFiles: ["b"],
+			acceptanceCriteriaItems: [{ checked: false }],
+		});
+	});
 	it("creates and lists tasks", async () => {
 		const createResult = await mcpServer.testInterface.callTool({
 			params: {

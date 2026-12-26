@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import type { Task, TaskCreateInput } from "../types/index.ts";
 import { getCreatedTaskBoardOutcome, renderBoardTui, upsertBoardTask } from "../ui/board.ts";
@@ -297,6 +298,34 @@ describe("TUI task composer model", () => {
 
 		expect(withProjects.detailsHeight).toBe(withoutProjects.detailsHeight + 1);
 		expect(withProjects.actionsTop).toBe(withoutProjects.actionsTop + 1);
+	});
+
+	it("keeps the composer open on cancellation and retries only when confirmed", async () => {
+		const controller = new TaskComposerController(["To Do", "Done"]);
+		controller.values.title = "Ready";
+		controller.values.status = "Done";
+		const attempts: boolean[] = [];
+		const persist = async (input: { force?: boolean }) => {
+			attempts.push(input.force === true);
+			if (!input.force)
+				throw new TaskCompletionConflict(
+					[{ id: "TASK-1", definitionOfDoneItems: [{ index: 1, text: "Verify", checked: false }] }],
+					"Done",
+				);
+			return {
+				id: "TASK-1",
+				title: "Ready",
+				status: "Done",
+				createdDate: "2026-01-01",
+				assignee: [],
+				labels: [],
+				dependencies: [],
+			};
+		};
+		expect(await controller.create(persist, async () => false)).toBeNull();
+		expect(controller.values.title).toBe("Ready");
+		expect((await controller.create(persist, async () => true))?.status).toBe("Done");
+		expect(attempts).toEqual([false, false, true]);
 	});
 
 	it("rejects a due date that names no calendar day before persistence", async () => {

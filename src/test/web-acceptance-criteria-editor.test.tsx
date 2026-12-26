@@ -1,3 +1,4 @@
+import { apiClient, CompletionCancelled } from "../web/lib/api";
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
@@ -129,4 +130,41 @@ it("rejects multiline input when used for Definition of Done", async () => {
 	});
 	expect(saved).toEqual([]);
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain("single line");
+});
+
+it("cancels a board drop without a second request and only retries after confirmation", async () => {
+	const fetchBefore = globalThis.fetch;
+	const calls: object[] = [];
+	const payload = { taskId: "TASK-1", targetStatus: "Done", orderedTaskIds: ["TASK-1"] };
+	try {
+		globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body));
+			calls.push(body);
+			return body.force
+				? Response.json({ success: true })
+				: Response.json(
+						{
+							error: "Unchecked",
+							code: "TASK_COMPLETION",
+							unchecked: [{ id: "TASK-1", acceptanceCriteria: [1, 2], definitionOfDone: [] }],
+						},
+						{ status: 409 },
+					);
+		}) as typeof fetch;
+		let prompt = "";
+		document.documentElement.lang = "zh-CN";
+		window.confirm = (message) => {
+			prompt = String(message);
+			return false;
+		};
+		await expect(apiClient.reorderTask(payload)).rejects.toBeInstanceOf(CompletionCancelled);
+		expect(calls).toEqual([payload]);
+		expect(prompt).toContain("仍要完成吗");
+		expect(prompt).toContain("TASK-1 — 验收项 1、2");
+		window.confirm = () => true;
+		await apiClient.reorderTask(payload);
+		expect(calls).toEqual([payload, payload, { ...payload, force: true }]);
+	} finally {
+		globalThis.fetch = fetchBefore;
+	}
 });

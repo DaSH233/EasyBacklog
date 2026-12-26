@@ -1,5 +1,6 @@
 import type { VacatedTaskResult } from "../../../core/backlog.ts";
 import { findLocalDuplicateTaskIds } from "../../../core/duplicate-task-repair.ts";
+import { TaskCompletionConflict } from "../../../core/task-completion.ts";
 import { loadTaskDetail, loadTaskListItems } from "../../../core/task-detail.ts";
 import { isCreateLockError, isTaskLockError } from "../../../file-system/operations.ts";
 import {
@@ -30,6 +31,7 @@ import type { CallToolResult } from "../../types.ts";
 import { formatTaskCallResult } from "../../utils/task-response.ts";
 
 export type TaskCreateArgs = {
+	force?: boolean;
 	title: string;
 	description?: string;
 	labels?: string[];
@@ -75,6 +77,13 @@ export type TaskSearchArgs = {
 	modifiedFiles?: string[];
 	limit?: number;
 };
+
+function completionError(error: TaskCompletionConflict) {
+	return new BacklogToolError(
+		`${error.reason} Check the items with acceptanceCriteriaCheck or definitionOfDoneCheck. Only set force: true with explicit user approval.`,
+		"VALIDATION_ERROR",
+	);
+}
 
 export class TaskHandlers {
 	constructor(private readonly core: McpServer) {}
@@ -139,6 +148,7 @@ export class TaskHandlers {
 				title: args.title,
 				description: args.description,
 				dueDate: args.dueDate,
+				force: args.force === true,
 				status: args.status,
 				priority: args.priority,
 				type: args.type,
@@ -160,6 +170,7 @@ export class TaskHandlers {
 
 			return await formatTaskCallResult(await loadTaskDetail(this.core, createdTask));
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) throw completionError(error);
 			if (isCreateLockError(error)) {
 				throw new BacklogToolError(error.message, "OPERATION_FAILED");
 			}
@@ -533,6 +544,7 @@ export class TaskHandlers {
 				cleanupMessage ? [`${cleanupMessage}.`] : undefined,
 			);
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) throw completionError(error);
 			if (isTaskLockError(error)) {
 				throw new BacklogToolError(error.message, "OPERATION_FAILED");
 			}

@@ -11,13 +11,14 @@ let TEST_DIR: string;
 const CLI_PATH = getTestCliPath();
 
 async function editTaskViaCli(
-	options: { taskId: string; notes: string; status?: string },
+	options: { taskId: string; notes: string; status?: string; checkAc?: number[] },
 	testDir: string,
 ): Promise<{ exitCode: number }> {
 	const args = [CLI_PATH, "task", "edit", options.taskId, "--notes", options.notes];
 	if (options.status) {
 		args.push("--status", options.status);
 	}
+	for (const index of options.checkAc ?? []) args.push("--check-ac", String(index));
 	return await $`bun ${args}`.cwd(testDir).quiet().nothrow();
 }
 
@@ -192,6 +193,7 @@ describe("Implementation Notes CLI", () => {
 				{
 					taskId: "3",
 					status: "Done",
+					checkAc: [1, 2],
 					notes: "Implemented using the factory pattern\nAdded unit tests\nUpdated documentation",
 				},
 				TEST_DIR,
@@ -201,6 +203,7 @@ describe("Implementation Notes CLI", () => {
 			updatedTask = await core.filesystem.loadTask("task-3");
 			expect(updatedTask).not.toBeNull();
 			expect(updatedTask?.status).toBe("Done");
+			expect(updatedTask?.acceptanceCriteriaItems?.map((item) => item.checked)).toEqual([true, true]);
 			expect(updatedTask?.rawContent).toContain("## Implementation Notes");
 			expect(updatedTask?.rawContent).toContain("Implemented using the factory pattern");
 			expect(updatedTask?.rawContent).toContain("Added unit tests");

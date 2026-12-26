@@ -30,6 +30,7 @@ import { type DuplicateRepairPlan, findLocalDuplicateTaskIds } from "./core/dupl
 import { initializeProject, MCP_GUIDE_URL } from "./core/init.ts";
 import { MilestoneOperations, type MilestoneRemoveArgs } from "./core/milestone-operations.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
+import { TaskCompletionConflict } from "./core/task-completion.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { isConfigValueError } from "./file-system/operations.ts";
 import {
@@ -147,7 +148,7 @@ import {
 } from "./utils/task-path.ts";
 import { sectionTasks, sortTasks, TASK_SORT_FIELDS } from "./utils/task-sorting.ts";
 import { formatValidTaskTypeValues, getTaskTypeValues, resolveTaskTypeValues } from "./utils/task-type-config.ts";
-import { getTerminalStatus } from "./utils/terminal-status.ts";
+import { getTerminalStatus, isTerminalStatus } from "./utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "./utils/utc-date-display.ts";
 import { getVersion } from "./utils/version.ts";
 
@@ -574,6 +575,7 @@ function hasCreateFieldFlags(options: Record<string, unknown>): boolean {
 			options.ordinal !== undefined ||
 			options.milestone !== undefined ||
 			options.dueDate !== undefined ||
+			options.force ||
 			options.plain ||
 			options.ac !== undefined ||
 			options.acceptanceCriteria !== undefined ||
@@ -609,6 +611,7 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.dueDate !== undefined ||
 			options.clearDueDate ||
 			options.clearLabels ||
+			options.force ||
 			options.plain ||
 			options.addLabel !== undefined ||
 			options.removeLabel !== undefined ||
@@ -1978,6 +1981,11 @@ taskCmd.hook("preSubcommand", (command, subcommand) => {
 addHelpSchema(taskCmd.command("create [title]"), {
 	required: [{ name: "title", type: "String", description: "Task title; prompted when omitted in interactive mode" }],
 	optional: [
+		{
+			name: "force",
+			type: "Boolean",
+			description: "Complete despite unchecked items only with explicit user approval",
+		},
 		{ name: "description", type: "Markdown", description: "Task outcome and context" },
 		{
 			name: "status",
@@ -2061,6 +2069,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("--final-summary <text>", "add final summary")
 	.option("--ordinal <number>", "set task ordinal for custom ordering")
 	.option("-m, --milestone <milestone>", "assign task to milestone by ID or title")
+	.option("--force", "allow completion with unchecked items")
 	.option("--draft")
 	.option("-p, --parent <taskId>", "specify existing parent task ID, not a milestone ID")
 	.option(
@@ -2120,7 +2129,9 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				return;
 			}
 			try {
-				const { task, filePath } = await core.createTaskFromInput(wizardInput);
+				const { task, filePath } = await confirmCompletion((force) =>
+					core.createTaskFromInput({ ...wizardInput, force }),
+				);
 				console.log(`Created task ${task.id}`);
 				if (filePath) {
 					console.log(`File: ${filePath}`);
@@ -2162,6 +2173,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 			const { task, filePath } = await core.createTaskFromInput({
 				title: title ?? "",
 				description: options.description || options.desc ? String(options.description || options.desc) : undefined,
+				force: options.force,
 				status: createAsDraft ? "Draft" : options.status ? String(options.status) : undefined,
 				dueDate: typeof options.dueDate === "string" ? options.dueDate : undefined,
 				assignee: parseClearableStringList(options.assignee),
@@ -3185,6 +3197,16 @@ const draftEditTarget: EditCommandTarget = {
 
 const NO_CHANGES_APPLIED = "No changes were applied.";
 
+async function confirmCompletion<T>(write: (force?: boolean) => Promise<T>): Promise<T> {
+	try {
+		return await write();
+	} catch (error) {
+		if (!(error instanceof TaskCompletionConflict)) throw error;
+		if ((await clack.confirm({ message: error.prompt, initialValue: false })) !== true) throw error;
+		return write(true);
+	}
+}
+
 /**
  * Share rejection output across task and draft edits. performEdit must write through target.update
  * and report failures by throwing or setting exitCode, so this wrapper can finish the message.
@@ -3307,7 +3329,9 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		}
 
 		try {
-			const updatedTask = await target.update(core, existingTaskForWizard, wizardInput);
+			const updatedTask = await confirmCompletion((force) =>
+				target.update(core, existingTaskForWizard, { ...wizardInput, force }),
+			);
 			console.log(`Updated ${target.label.toLowerCase()} ${updatedTask.id}`);
 		} catch (error) {
 			console.error(formatTaskEditError(error, existingTaskForWizard.id, target.label.toLowerCase()));
@@ -3554,7 +3578,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	const commentsAppendValues = toStringArray(options.comment);
 	const finalSummaryAppendValues = toStringArray(options.appendFinalSummary);
 
-	const editArgs: TaskEditArgs = {};
+	const editArgs: TaskEditArgs = { force: options.force };
 	if (options.title) {
 		editArgs.title = String(options.title);
 	}
@@ -3691,10 +3715,11 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		editArgs.definitionOfDoneUncheck = uncheckDod;
 	}
 
+	const updateInput = buildTaskUpdateInput(editArgs);
 	if (taskIds.length === 1) {
 		let updatedTask: Task;
 		try {
-			updatedTask = await target.update(core, existingTask, buildTaskUpdateInput(editArgs));
+			updatedTask = await target.update(core, existingTask, updateInput);
 		} catch (error) {
 			console.error(formatTaskEditError(error, existingTask.id, target.label.toLowerCase()));
 			process.exitCode = 1;
@@ -3710,12 +3735,22 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		return;
 	}
 
-	// A batch writes the same change to independent files, so one failure must not stop the rest.
+	if (canonicalStatus) {
+		const statuses = (await core.filesystem.loadConfig())?.statuses ?? DEFAULT_STATUSES;
+		if (isTerminalStatus(canonicalStatus, statuses) && editFailures.length) {
+			for (const failure of editFailures) console.error(`Failed to update ${failure.taskId}: ${failure.message}`);
+			console.error("Completion cancelled. No tasks were changed.");
+			process.exitCode = 1;
+			return;
+		}
+		await core.preflightBatchCompletion(resolvedTasks, updateInput, statuses);
+	}
+	// After completion preflight, report the outcome of each independent write.
 	// The outcome of each task is the useful output here, so a batch reports one line per task
 	// rather than repeating a full task body for every ID.
 	for (const task of resolvedTasks) {
 		try {
-			const updated = await target.update(core, task, buildTaskUpdateInput(editArgs));
+			const updated = await target.update(core, task, updateInput);
 			console.log(`Updated ${target.label.toLowerCase()} ${updated.id}`);
 		} catch (error) {
 			editFailures.push({ taskId: task.id, message: formatTaskEditError(error, task.id, target.label.toLowerCase()) });
@@ -3836,6 +3871,7 @@ function configureEditCommand(cmd: Command) {
 			createMultiValueAccumulator(),
 		)
 		.option("--clear-final-summary", "remove final summary")
+		.option("--force", "allow completion with unchecked items")
 		.option("--clear-assignees", "remove all task assignees")
 		.option("--add-dep <ids>", "add dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
 		.option("--remove-dep <ids>", "remove dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
@@ -3925,6 +3961,11 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 	],
 	optional: [
 		...incrementalEditHelp,
+		{
+			name: "force",
+			type: "Boolean",
+			description: "Complete despite unchecked items only with explicit user approval",
+		},
 		{ name: "title", type: "String", description: "Replacement task title" },
 		{ name: "description", type: "Markdown", description: "Replacement description" },
 		{ name: "status", type: statusType, description: "Project task status; case-insensitive" },
@@ -4522,12 +4563,13 @@ draftCmd
 draftCmd
 	.command("promote <taskId>")
 	.description("promote draft to task")
-	.action(async (taskId: string) => {
+	.option("--force", "allow completion with unchecked items")
+	.action(async (taskId: string, options) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
 			// Same as archive: the argument selects the file, so it must not be re-resolved by ID.
-			if (await core.promoteDraft(taskId)) {
+			if (await core.promoteDraft(taskId, undefined, options.force)) {
 				console.log(`Promoted draft ${normalizeId(taskId, DRAFT_PREFIX)}`);
 			} else {
 				console.error(`Draft ${taskId} not found.`);

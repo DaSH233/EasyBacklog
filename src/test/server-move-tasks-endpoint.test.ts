@@ -77,6 +77,32 @@ describe("BacklogServer batch move endpoint", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("rejects the whole drop before moving any task, and only overrides on true", async () => {
+		await core.updateTaskFromInput("TASK-2", { acceptanceCriteria: [{ text: "Open" }] });
+		const body = { taskIds: ["TASK-1", "TASK-2"], targetStatus: "Done" };
+		for (const force of [undefined, "false"]) {
+			const result = await postMove({ ...body, force });
+			expect(result.status).toBe(409);
+			expect(result.payload).toMatchObject({ code: "TASK_COMPLETION" });
+			expect((await core.filesystem.loadTask("TASK-1"))?.status).toBe("To Do");
+		}
+		expect((await postMove({ ...body, force: true })).status).toBe(200);
+		expect((await core.filesystem.loadTask("TASK-2"))?.acceptanceCriteriaItems?.[0]?.checked).toBe(false);
+	});
+
+	it("identifies every task needing confirmation in a single drop", async () => {
+		for (const id of ["TASK-1", "TASK-2"])
+			await core.updateTaskFromInput(id, { acceptanceCriteria: [{ text: "Open" }, { text: "Also open" }] });
+		const result = await postMove({ taskIds: ["TASK-1", "TASK-2"], targetStatus: "Done" });
+		expect(result.status).toBe(409);
+		expect(result.payload.error?.toUpperCase()).toContain("TASK-1");
+		expect(result.payload.error?.toUpperCase()).toContain("TASK-2");
+		expect(result.payload.error).toContain("1, 2");
+		expect(result.payload).toMatchObject({
+			unchecked: [{ acceptanceCriteria: [1, 2] }, { acceptanceCriteria: [1, 2] }],
+		});
+	});
+
 	it("moves every listed task in one request", async () => {
 		const { status, payload } = await postMove({ taskIds: ["task-1", "task-2"], targetStatus: "Done" });
 
@@ -87,13 +113,14 @@ describe("BacklogServer batch move endpoint", () => {
 		expect((await core.filesystem.loadTask("task-2"))?.status).toBe("Done");
 	});
 
-	it("reports the tasks it could not move and still moves the rest", async () => {
+	it("reports missing tasks without partially completing the batch", async () => {
 		const { status, payload } = await postMove({ taskIds: ["task-1", "task-404"], targetStatus: "Done" });
 
 		expect(status).toBe(200);
 		expect(payload.success).toBe(false);
 		expect(payload.failures.map((failure) => failure.taskId)).toEqual(["task-404"]);
-		expect((await core.filesystem.loadTask("task-1"))?.status).toBe("Done");
+		expect((await core.filesystem.loadTask("task-1"))?.status).toBe("To Do");
+		expect(payload.tasks).toEqual([]);
 	});
 
 	it("applies the milestone lane the request names", async () => {

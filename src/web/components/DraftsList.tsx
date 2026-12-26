@@ -1,3 +1,4 @@
+import { apiClient, CompletionCancelled } from "../lib/api";
 import { useTranslation } from "../contexts/LanguageContext";
 import React, { useState, useEffect } from 'react';
 import { type Task } from '../../types';
@@ -56,17 +57,11 @@ const DraftsList: React.FC<DraftsListProps> = ({ onEditTask, onNewDraft, dateFor
 
   const handlePromoteDraft = async (draftId: string) => {
     try {
-      const response = await fetch(`/api/drafts/${draftId}/promote`, {
-        method: 'POST',
-      });
-      
-      if (!response.ok) {
-        throw new Error(`Failed to promote draft: ${response.statusText}`);
-      }
-      
+      await apiClient.promoteDraft(draftId);
       // Reload drafts after successful promotion
       await loadDrafts();
     } catch (err) {
+      if (err instanceof CompletionCancelled) return;
       setError(err instanceof Error ? err.message : 'Failed to promote draft');
     }
   };

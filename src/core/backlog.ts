@@ -125,6 +125,7 @@ import {
 	resolveOrdinalConflicts,
 } from "./reorder.ts";
 import { SearchService } from "./search-service.ts";
+import { assertBatchCompletion, assertCompletion } from "./task-completion.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
 import {
 	BranchTaskLoader,
@@ -2190,6 +2191,7 @@ export class Core {
 				...(definitionOfDoneItems && definitionOfDoneItems.length > 0 && { definitionOfDoneItems }),
 			};
 
+			if (!isDraft) assertCompletion(task, task.status, config?.statuses ?? DEFAULT_STATUSES, undefined, input.force);
 			const targetPath = await this.fs.getTaskWritePath(task, isDraft);
 			const previousIndexEntries = autoCommitEnabled ? await this.git.getIndexEntries(targetPath) : undefined;
 			const filePath = await this.writePreparedTask(task, isDraft);
@@ -2971,6 +2973,16 @@ export class Core {
 		return { task, mutated };
 	}
 
+	/** Validate shared CLI edits against each task before the first write. The actual edits still recheck under lock. */
+	async preflightBatchCompletion(tasks: Task[], input: TaskUpdateInput, statuses: readonly string[]): Promise<void> {
+		const status = input.status;
+		if (!status || !isTerminalStatus(status, statuses)) return;
+		for (const task of tasks) {
+			await this.applyTaskUpdateInput(structuredClone(task), input, async () => status);
+		}
+		assertBatchCompletion(tasks, status, statuses, input.force);
+	}
+
 	async updateTaskFromInput(
 		taskId: string,
 		input: TaskUpdateInput,
@@ -2998,6 +3010,7 @@ export class Core {
 				throw new Error(`Task not found: ${taskId}`);
 			}
 
+			const previousStatus = current.status;
 			const { mutated } = await this.applyTaskUpdateInput(current, input, async (status) =>
 				this.requireCanonicalStatus(status),
 			);
@@ -3006,6 +3019,14 @@ export class Core {
 				return current;
 			}
 
+			if (current.status !== previousStatus)
+				assertCompletion(
+					current,
+					current.status,
+					(await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES,
+					previousStatus,
+					input.force,
+				);
 			await this.updateTask(current, autoCommit);
 			return current;
 		});
@@ -3143,6 +3164,13 @@ export class Core {
 				};
 
 				normalizeAssignee(promotedTask);
+				assertCompletion(
+					promotedTask,
+					canonicalStatus,
+					(await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES,
+					undefined,
+					input.force,
+				);
 				const savedPath = await this.fs.saveTask(promotedTask, await Bun.file(current.filePath).text());
 
 				if (draftPath) {
@@ -3378,6 +3406,7 @@ export class Core {
 		taskId: string;
 		targetStatus: string;
 		orderedTaskIds: string[];
+		force?: boolean;
 		targetMilestone?: string | null;
 		commitMessage?: string;
 		autoCommit?: boolean;
@@ -3425,6 +3454,13 @@ export class Core {
 			throw new Error(crossBranchReason);
 		}
 
+		assertCompletion(
+			movedTask,
+			targetStatus,
+			(await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES,
+			movedTask.status,
+			params.force,
+		);
 		const hasTargetMilestone = params.targetMilestone !== undefined;
 		const normalizedTargetMilestone = normalizeTargetMilestone(params.targetMilestone);
 
@@ -3500,6 +3536,7 @@ export class Core {
 		taskIds: string[];
 		targetStatus: string;
 		orderedTaskIds?: string[];
+		force?: boolean;
 		targetMilestone?: string | null;
 		commitMessage?: string;
 		autoCommit?: boolean;
@@ -3535,6 +3572,10 @@ export class Core {
 			return { movedTasks: [], changedTasks: [], failures };
 		}
 
+		const statuses = (await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES;
+		if (failures.length && isTerminalStatus(targetStatus, statuses))
+			return { movedTasks: [], changedTasks: [], failures };
+		assertBatchCompletion(tasksToMove, targetStatus, statuses, params.force);
 		// A drop into a milestone lane means the lane as much as the column, so the batch carries the
 		// same milestone semantics as a single-task reorder: the field is only touched when the caller
 		// names a lane, and the board's no-milestone lane clears it.
@@ -4107,7 +4148,7 @@ export class Core {
 		return moved !== null;
 	}
 
-	async promoteDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {
+	async promoteDraft(draftId: string, autoCommit?: boolean, force?: boolean): Promise<boolean> {
 		// Whole-file operation: filename binding decides which file is promoted, so resolution
 		// goes through the file resolver and frontmatter equivalence is not required.
 		const sourcePath = await this.fs.resolveDraftFilePath(draftId);
@@ -4143,6 +4184,7 @@ export class Core {
 				};
 
 				normalizeAssignee(promotedTask);
+				assertCompletion(promotedTask, promotedStatus, config?.statuses ?? DEFAULT_STATUSES, undefined, force);
 				const savedPath = await this.fs.saveTask(promotedTask, await Bun.file(sourcePath).text());
 				await unlink(sourcePath);
 

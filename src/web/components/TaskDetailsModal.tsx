@@ -10,7 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Document as BacklogDocument, type Milestone, type Task, type TaskComment } from "../../types";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
 import Modal from "./Modal";
-import { type TaskUpdateRequest, apiClient, hasConflictCode, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { type TaskUpdateRequest, apiClient, CompletionCancelled, hasConflictCode, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
 import MDEditor from "./LocalizedMarkdownEditor";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
@@ -985,7 +985,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
         setCommentsChanged(false);
       }
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || err instanceof CompletionCancelled) return;
       if (hasConflictCode(err, "TASK_CHANGED")) {
         setNewVersionAvailable(true);
         return;
@@ -1070,6 +1070,8 @@ export const TaskDetailsModal: React.FC<Props> = ({
         await persistTaskUpdates(updates);
         if (onSaved) await onSaved();
       } catch (err) {
+        if (updates.status !== undefined) setStatus(task.status);
+        if (err instanceof CompletionCancelled) return;
         if (updates.references !== undefined) setReferences(task.references ?? []);
         console.error("Failed to update task metadata", err);
         setError(err instanceof Error ? err.message : String(err));

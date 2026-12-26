@@ -15,8 +15,8 @@ export async function openConfirmPopup(options: {
 			screen: options.screen,
 			title: options.title,
 			helpText: " {cyan-fg}[Enter/y]{/} Yes | {cyan-fg}[Esc/n]{/} No",
-			width: 40,
-			height: 10,
+			width: options.message.length > 70 ? 64 : 40,
+			height: options.message.length > 70 ? 13 : 10,
 		});
 
 		const content = box({
@@ -24,7 +24,7 @@ export async function openConfirmPopup(options: {
 			top: "center",
 			left: 1,
 			right: 1,
-			height: 3,
+			height: options.message.length > 70 ? 6 : 3,
 			align: "center",
 			content: options.message,
 			tags: true,

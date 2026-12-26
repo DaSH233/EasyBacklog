@@ -2,6 +2,8 @@
 
 Use this guide when implementation is complete and ready for review.
 
+The final status checks the resulting acceptance and Definition of Done lists. Resolve open items before finishing. Use `--force` only if the user explicitly approves completing with unchecked items. The override leaves those items unchecked.
+
 ### Reuse loaded guides
 
 Read each guide once per conversation/project/tool version; re-read when any of these changes, instructions change, or context is lost. Load only CLI or MCP, not both. Do not poll versions. Refresh task snapshots after possible external edits, failed/uncertain updates, or lost context.
