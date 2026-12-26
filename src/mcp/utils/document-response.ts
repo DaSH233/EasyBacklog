@@ -16,6 +16,7 @@ function buildDocumentText(document: Document, options?: { includeContent?: bool
 		...(document.archived ? [ARCHIVED_DOCUMENT_NOTICE, ""] : []),
 		`Document ${document.id} - ${document.title}`,
 		`Type: ${document.type}`,
+		...(document.decisionStatus ? [`Decision status: ${document.decisionStatus}`] : []),
 		`Path: ${document.path ?? "(unknown)"}`,
 		`Created: ${formatUtcDateForDisplay(document.createdDate, { appendUtcLabel: true })}`,
 	];

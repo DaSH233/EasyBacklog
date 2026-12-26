@@ -6,7 +6,9 @@ import {useParams, useNavigate, useSearchParams} from 'react-router-dom';
 import {apiClient, isAmbiguousIdConflict} from '../lib/api';
 import MDEditor from './LocalizedMarkdownEditor';
 import MermaidMarkdown from './MermaidMarkdown';
-import {type Document} from '../../types';
+import { DECISION_STATUSES, DOCUMENT_TYPE_VALUES, type DecisionStatus, type Document, type DocumentType } from '../../types';
+import { decisionTemplate } from '../../utils/document-decision';
+import { DecisionStatusBadge, decisionStatusLabels } from './DecisionStatusBadge';
 import AmbiguousIdNotice from './AmbiguousIdNotice';
 import ErrorBoundary from '../components/ErrorBoundary';
 import {SuccessToast} from './SuccessToast';
@@ -15,6 +17,14 @@ import { sanitizeUrlTitle } from '../utils/urlHelpers';
 import StoredDate from './StoredDate';
 import { documentIdKey } from '../../utils/document-id';
 import { ArchiveButton, ArchivedLabel, ArchiveRefusal, useRecordArchive } from './RecordArchive';
+
+const documentTypeLabels = {
+    readme: "README",
+    guide: "Guide",
+    specification: "Specification",
+    decision: "Decision record",
+    other: "General document",
+} satisfies Record<DocumentType, string>;
 
 // Custom MDEditor wrapper for proper height handling
 const MarkdownEditor = memo(function MarkdownEditor({
@@ -92,6 +102,8 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const [originalDocTitle, setOriginalDocTitle] = useState<string>('');
     const [docPath, setDocPath] = useState<string>('');
     const [originalDocPath, setOriginalDocPath] = useState<string>('');
+    const [selectedType, setSelectedType] = useState<DocumentType>();
+    const [selectedStatus, setSelectedStatus] = useState<DecisionStatus>();
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
     const [editRequested, setEditRequested] = useState(false);
@@ -103,6 +115,19 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const routeIdentity = id && id !== 'new' ? documentIdKey(id) : null;
     const currentDocument = document && routeIdentity && documentIdKey(document.id) === routeIdentity ? document : null;
     const isArchived = currentDocument?.archived === true;
+    const docType = selectedType ?? currentDocument?.type ?? 'other';
+    const decisionStatus = docType === 'decision' ? selectedStatus ?? currentDocument?.decisionStatus ?? 'proposed' : undefined;
+    const statusChanged = decisionStatus !== currentDocument?.decisionStatus;
+    const hasChanges = content !== originalContent || docTitle !== originalDocTitle || docPath !== originalDocPath ||
+        docType !== (currentDocument?.type ?? 'other') || statusChanged;
+    const changeType = (type: DocumentType) => {
+        setSelectedType(type);
+        if (type === 'decision' && !content.trim()) {
+            setContent(decisionTemplate(t));
+        } else if (docType === 'decision' && !originalContent && content === decisionTemplate(t)) {
+            setContent('');
+        }
+    };
     // The editor opens on request (the Edit button, `?edit=true` in the URL, the new page), but never
     // for an archived document: the request can come before or after the record has loaded.
     const isEditing = editRequested && !isArchived;
@@ -115,6 +140,9 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
 
     useEffect(() => {
         let active = true;
+        setSelectedType(undefined);
+        setSelectedStatus(undefined);
+        setSaveError(null);
         if (id === 'new') {
             // Handle new document creation
             setIsNewDocument(true);
@@ -136,7 +164,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             void loadDocContent(() => active);
         }
         return () => { active = false; };
-    }, [id, docs]);
+    }, [id, id === 'new' ? null : docs]);
 
     // Check for edit query parameter to start in edit mode
     useEffect(() => {
@@ -212,7 +240,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         }
     }, [routeIdentity, docs, t]);
 
-    const handleSave = useCallback(async () => {
+    const handleSave = async () => {
         if (!docTitle.trim()) {
             setSaveError(new Error('Document title is required'));
             return;
@@ -226,7 +254,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
 
             if (isNewDocument) {
                 // Create new document
-                const result = await apiClient.createDoc(normalizedTitle, content, normalizedPath);
+                const result = await apiClient.createDoc({ title: normalizedTitle, content, path: normalizedPath, type: docType, decisionStatus });
                 // Refresh data and navigate to the new document
                 await onRefreshData();
                 // Show success toast
@@ -250,13 +278,19 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                 const titleChanged = normalizedTitle !== originalDocTitle;
                 const pathChanged = normalizedPath !== originalDocPath;
 
-                // Pass title only if it has changed
-                const updatedDocument = await apiClient.updateDoc(
-                    addDocPrefix(id),
-                    content,
-                    titleChanged ? normalizedTitle : undefined,
-                    pathChanged ? normalizedPath : undefined
-                );
+                const updatedDocument = await apiClient.updateDoc({
+                    id: addDocPrefix(id),
+                    content: statusChanged && decisionStatus && content === originalContent ? undefined : content,
+                    title: titleChanged ? normalizedTitle : undefined,
+                    path: pathChanged ? normalizedPath : undefined,
+                    type: docType !== currentDocument?.type ? docType : undefined,
+                    decisionStatus: statusChanged ? decisionStatus : undefined,
+                });
+                setDocument(updatedDocument);
+                setContent(updatedDocument.rawContent);
+                setOriginalContent(updatedDocument.rawContent);
+                setSelectedType(undefined);
+                setSelectedStatus(undefined);
 
                 // Update original title to the new value
                 if (titleChanged) {
@@ -285,7 +319,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         } finally {
             setIsSaving(false);
         }
-    }, [id, docTitle, docPath, originalDocPath, content, isNewDocument, onRefreshData, navigate, loadDocContent]);
+    };
 
     const handleEdit = () => {
         setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "edit") === "edit");
@@ -300,11 +334,12 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             setContent(originalContent);
             setDocTitle(originalDocTitle);
             setDocPath(originalDocPath);
+            setSelectedType(undefined);
+            setSelectedStatus(undefined);
+            setSaveError(null);
             setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "preview") === "edit");
         }
     };
-
-    const hasChanges = content !== originalContent || docTitle !== originalDocTitle || docPath !== originalDocPath;
 
     if (!id || (id !== 'new' && !routeIdentity)) {
         return (
@@ -352,13 +387,28 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                                             className="text-3xl font-bold text-gray-900 dark:text-gray-100 w-full bg-transparent border border-gray-300 dark:border-gray-600 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:border-transparent transition-colors duration-200"
                                             placeholder={t("Document title")}
                                         />
-                                        <input
-                                            type="text"
-                                            value={docPath}
-                                            onChange={(e) => setDocPath(e.target.value)}
-                                            className="w-full max-w-md bg-transparent border border-gray-300 dark:border-gray-600 rounded px-2 py-1 text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:border-transparent transition-colors duration-200"
-                                            placeholder="guides/setup"
-                                        />
+                                        <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                                            <select aria-label={t("Document type")} value={docType}
+                                                onChange={(event) => changeType(event.target.value as DocumentType)}
+                                                className="rounded border border-gray-300 bg-white px-2 py-1.5 dark:border-gray-600 dark:bg-gray-800">
+                                                {DOCUMENT_TYPE_VALUES.map(type => <option key={type} value={type}>{t(documentTypeLabels[type])}</option>)}
+                                            </select>
+                                            {decisionStatus && (
+                                                <select aria-label={t("Decision status")} value={decisionStatus}
+                                                    onChange={(event) => setSelectedStatus(event.target.value as DecisionStatus)}
+                                                    className="rounded border border-gray-300 bg-white px-2 py-1.5 dark:border-gray-600 dark:bg-gray-800">
+                                                    {DECISION_STATUSES.map(status => <option key={status} value={status}>{t(decisionStatusLabels[status])}</option>)}
+                                                </select>
+                                            )}
+                                            <input
+                                                type="text"
+                                                aria-label={t("Document folder")}
+                                                value={docPath}
+                                                onChange={(e) => setDocPath(e.target.value)}
+                                                className="min-w-0 flex-1 basis-40 max-w-md bg-transparent border border-gray-300 dark:border-gray-600 rounded px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                                placeholder={t("Document folder")}
+                                            />
+                                        </div>
                                     </div>
                                 ) : (
                                     <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2 transition-colors duration-200">
@@ -379,7 +429,8 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                                                   d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
                                         </svg>
-                                        <span>{t("Documentation")}</span>
+                                        <span>{t(docType === 'decision' ? "Decision record" : "Documentation")}</span>
+                                        {!isEditing && decisionStatus && <DecisionStatusBadge status={decisionStatus} />}
                                     </div>
                                     {document?.path && (
                                         <div className="flex items-center space-x-2">

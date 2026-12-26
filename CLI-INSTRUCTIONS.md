@@ -370,6 +370,8 @@ Use `backlog browser --help` for browser startup options. For a background proce
 | Create doc | `backlog doc create "API Guidelines"` |
 | Create with path | `backlog doc create "Setup Guide" -p guides/setup` |
 | Create with type | `backlog doc create "Architecture" -t guide` |
+| Create a decision with a template | `backlog doc create "Database choice" --type decision` |
+| Change only the decision status | `backlog doc update doc-1 --status accepted` |
 | Update content | `backlog doc update doc-1 --content "Updated markdown"` |
 | Update metadata/path | `backlog doc update doc-1 --title "Setup Handbook" -t guide --tags setup,runbook -p guides` |
 | List docs | `backlog doc list` |
@@ -390,12 +392,18 @@ Use `backlog browser --help` for browser startup options. For a background proce
 
 Document updates automatically keep unknown top-level YAML frontmatter keys, including their written values and comments. No configuration is needed. If preserving a YAML reference would break it or prevent applying a change to a Backlog-owned field, the save fails with a clear error and leaves the file and path unchanged. For example, `owner: *name` refers to the value marked with `&name`; edit that reference or its anchor in the file before trying again.
 
+### Decision documents
+
+Use `--type decision` for a choice shared across tasks. With no `--content`, creation fills in Background, Alternatives, Decision, Rationale, Consequences, and Related tasks. Providing content uses your Markdown instead. The web editor inserts the template in the current interface language when you select Decision record with an empty body.
+
+Use `--status proposed|accepted|rejected|superseded` on create or update. New decisions default to `proposed`. The status is stored in `decision_status` in the Markdown frontmatter. `doc list --plain` and `doc search` show it. Updating only the status preserves the body. Changing an existing document to a decision preserves its text and ID. Changing it to another type removes the decision status. Other types do not accept `--status`.
+
 ### Migrating legacy decision records
 
-Standalone `decision` commands, decision search results, and decision browser routes are no longer available. Record task-specific choices in implementation notes, and use ordinary documents for long-lived agreements shared by several tasks:
+Standalone `decision` commands, decision search results, and decision browser routes are no longer available. Record task-specific choices in implementation notes. For a shared decision, use the document commands and its original status when supported.
 
 ```bash
-backlog doc create "Database choice" --path decisions --type other --content "Background, choice, and consequences"
+backlog doc create "Database choice" --path decisions --type decision --status accepted --content "Original Markdown here"
 ```
 
 Upgrading does not migrate or delete legacy files under `backlog/decisions/` or `backlog/archive/decisions/`. To migrate a record, copy its full body into a document and include its original ID, date, and status in that body. Use the document ID returned by `doc create`; update task documentation entries, body references, and old `/decisions/...` links to the replacement. Archive the replacement with `backlog doc archive <document-id>` if the original was archived. Verify the content and references before removing any legacy files. The `decision` task prefix remains reserved to prevent old IDs from being reused as task IDs.
@@ -472,4 +480,4 @@ backlog completion install --shell pwsh
 
 Full documentation: See [completions/README.md](completions/README.md) for detailed installation instructions, troubleshooting, and examples.
 
-Create a document with its body in one step: `backlog doc create "Guide" --content "Initial markdown"`. Omit `--content` to create an empty document; pass real newlines for multiline Markdown.
+Create a document with its body in one step: `backlog doc create "Guide" --content "Initial markdown"`. Omitting `--content` creates an empty document or, for `--type decision`, a decision template. Pass real newlines for multiline Markdown.

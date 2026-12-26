@@ -18,7 +18,7 @@ workflow instructions remain the canonical product surface.
 - [tools/workflow/](tools/workflow/) and [resources/](resources/) expose workflow guidance.
 - [../guidelines/mcp/](../guidelines/mcp/) contains the bundled MCP workflow text.
 
-Standalone decision records are no longer exposed. Use `document_create`, `document_view`, and the other document tools for shared architectural choices; the CLI migration procedure is documented in [Migrating legacy decision records](../../CLI-INSTRUCTIONS.md#migrating-legacy-decision-records). Milestone tools remain available.
+For shared architectural choices use `document_create` with `type: "decision"` and omit `content` for the template. Use `document_update` with the document ID and `decisionStatus` to set `proposed` (default), `accepted`, `rejected`, or `superseded` without changing the body. See [Migrating legacy decision records](../../CLI-INSTRUCTIONS.md#migrating-legacy-decision-records) for records from the retired standalone module.
 
 Document tool `path` inputs are subdirectories under the configured docs directory, for example `guides/setup`.
 Created and updated document responses include the persisted docs-relative file path. Absolute paths and traversal

@@ -17,6 +17,7 @@ import { getWebVersion } from '../utils/version';
 import { apiClient } from '../lib/api';
 import { parseSearchCommandQuery } from '../utils/search-command-query';
 import { buildDocsTree, type DocsTreeNode } from '../lib/docs-tree';
+import { DecisionStatusBadge } from './DecisionStatusBadge';
 
 // Utility functions for ID transformations
 const stripIdPrefix = (id: string): string => {
@@ -183,6 +184,7 @@ const DocLink = ({ doc, depth = 0 }: { doc: Document; depth?: number }) => (
 	>
 		<span className="text-gray-400 dark:text-gray-500"><Icons.DocumentPage /></span>
 		<span className="truncate">{doc.title}</span>
+		{doc.decisionStatus && <DecisionStatusBadge status={doc.decisionStatus} />}
 	</NavLink>
 );
 

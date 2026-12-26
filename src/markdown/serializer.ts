@@ -1,6 +1,8 @@
 import type { AcceptanceCriterion, Document, Task } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
+import { documentDecisionStatus } from "../utils/document-decision.ts";
 import { stringifyFrontmatter } from "./frontmatter.ts";
+import { parseMarkdown } from "./parser.ts";
 import {
 	AcceptanceCriteriaManager,
 	CommentsManager,
@@ -125,10 +127,18 @@ export function serializeTask(task: Task, originalContent = ""): string {
 }
 
 export function serializeDocument(document: Document, originalContent = ""): string {
+	// Claim this key only on decision records, including when converting one back to a regular document.
+	const wasDecision =
+		document.type !== "decision" &&
+		originalContent.includes("decision_status") &&
+		parseMarkdown(originalContent).frontmatter.type === "decision";
 	const frontmatter = {
 		id: document.id,
 		title: document.title,
 		type: document.type,
+		...((document.type === "decision" || wasDecision) && {
+			decision_status: documentDecisionStatus(document.type, document.decisionStatus),
+		}),
 		created_date: document.createdDate,
 		updated_date: document.updatedDate || undefined,
 		tags: document.tags && document.tags.length > 0 ? document.tags : undefined,

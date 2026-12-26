@@ -91,6 +91,35 @@ describe("BacklogServer document endpoints", () => {
 		expect(updated.path).toBe("runbooks/doc-1 - Install-Guide.md");
 	});
 
+	it("keeps a decision's body and metadata through status changes and type conversion", async () => {
+		const body = "## 背景\n\n保留原文";
+		const created = await fetchJson<Document>("/api/docs", {
+			method: "POST",
+			body: JSON.stringify({ title: "Storage", type: "decision", content: body, tags: ["db"] }),
+		});
+		expect(created).toMatchObject({ type: "decision", decisionStatus: "proposed", rawContent: body });
+		const path = `/api/docs/${created.id}`;
+		const update = (changes: object) => fetchJson<Document>(path, { method: "PUT", body: JSON.stringify(changes) });
+		await update({ decisionStatus: "superseded" });
+		expect(await update({ title: "Storage v1", content: body })).toMatchObject({
+			decisionStatus: "superseded",
+			rawContent: body,
+			tags: ["db"],
+		});
+		expect((await fetchJson<Document[]>("/api/docs"))[0]?.decisionStatus).toBe("superseded");
+		await expect(update({ decisionStatus: "draft" })).rejects.toThrow("400");
+		await update({ type: "guide", content: body });
+		expect((await fetchJson<Document>(path)).decisionStatus).toBeUndefined();
+		expect(await Bun.file(join(TEST_DIR, "backlog/docs/doc-1 - Storage-v1.md")).text()).not.toContain(
+			"decision_status:",
+		);
+		await expect(update({ decisionStatus: "accepted" })).rejects.toThrow("400");
+		expect(await update({ type: "decision", content: body })).toMatchObject({
+			decisionStatus: "proposed",
+			rawContent: body,
+		});
+	});
+
 	it("rejects unsafe document paths", async () => {
 		const response = await fetch(`http://127.0.0.1:${serverPort}/api/docs`, {
 			method: "POST",

@@ -168,6 +168,7 @@ function collectDelimitedSearchParams(url: URL, names: string[]): string[] {
 function isDocumentValidationError(error: Error): boolean {
 	return (
 		error instanceof DocumentPayloadValidationError ||
+		error.message.startsWith("Decision status ") ||
 		error.message.startsWith("Document type ") ||
 		error.message.startsWith("Document path ") ||
 		error.message === "Title is required to create a document." ||
@@ -1507,6 +1508,7 @@ export class BacklogServer {
 				id: doc.id,
 				title: doc.title,
 				type: doc.type,
+				decisionStatus: doc.decisionStatus,
 				path: doc.path,
 				createdDate: doc.createdDate,
 				updatedDate: doc.updatedDate,
@@ -1550,7 +1552,8 @@ export class BacklogServer {
 
 			const document = await this.core.createDocumentFromInput({
 				title,
-				content: typeof body?.content === "string" ? body.content : "",
+				content: typeof body?.content === "string" ? body.content : undefined,
+				decisionStatus: body?.decisionStatus,
 				type,
 				path,
 				tags,
@@ -1577,7 +1580,7 @@ export class BacklogServer {
 			const type = parseDocumentType(body?.type);
 			const tags = parseDocumentTags(body?.tags);
 
-			if (typeof content !== "string") {
+			if (content === undefined && (body?.content !== undefined || body?.decisionStatus === undefined)) {
 				return Response.json({ error: "Document content is required" }, { status: 400 });
 			}
 
@@ -1593,6 +1596,7 @@ export class BacklogServer {
 			const document = await this.core.updateDocumentFromInput({
 				id: docId,
 				content,
+				decisionStatus: body?.decisionStatus,
 				...(normalizedTitle && { title: normalizedTitle }),
 				...(path !== undefined && { path }),
 				...(type !== undefined && { type }),

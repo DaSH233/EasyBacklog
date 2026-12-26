@@ -89,6 +89,19 @@ describe("MCP document tools", () => {
 		expect(listText).toContain("tags: engineering");
 	});
 
+	it("supports a decision template and status-only updates through document tools", async () => {
+		const created = await mcpServer.testInterface.callTool({
+			params: { name: "document_create", arguments: { title: "Storage", type: "decision" } },
+		});
+		expect(getText(created.content)).toContain("Decision status: proposed");
+		expect(getText(created.content)).toContain("## Rationale");
+		const updated = await mcpServer.testInterface.callTool({
+			params: { name: "document_update", arguments: { id: "doc-1", decisionStatus: "rejected" } },
+		});
+		expect(getText(updated.content)).toContain("Decision status: rejected");
+		expect(getText(updated.content)).toContain("## Rationale");
+	});
+
 	it("exposes supported document type enums", async () => {
 		const tools = await mcpServer.testInterface.listTools();
 		const toolByName = new Map(tools.tools.map((tool) => [tool.name, tool]));

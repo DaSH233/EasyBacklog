@@ -1,4 +1,5 @@
 import type { AcceptanceCriterion, Document, Milestone, ParsedMarkdown, Task } from "../types/index.ts";
+import { documentDecisionStatus } from "../utils/document-decision.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
@@ -141,11 +142,13 @@ export function parseTask(content: string): Task {
 
 export function parseDocument(content: string): Document {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
+	const type = String(frontmatter.type || "other") as Document["type"];
 
 	return {
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
-		type: String(frontmatter.type || "other") as Document["type"],
+		type,
+		...(type === "decision" && { decisionStatus: documentDecisionStatus(type, frontmatter.decision_status) }),
 		createdDate: normalizeDate(frontmatter.created_date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
 		rawContent,

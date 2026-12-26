@@ -55,6 +55,7 @@ import {
 } from "./index.ts";
 import {
 	type BacklogConfig,
+	DECISION_STATUSES,
 	DOCUMENT_TYPE_VALUES,
 	type Document as DocType,
 	type DocumentSearchResult,
@@ -2592,8 +2593,9 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 		const scoreText = formatScore(result.score);
 		const pathText = document.path ?? "(unknown)";
 		const tagsText = formatDocumentSearchTags(document);
+		const statusText = document.decisionStatus ? `, status: ${document.decisionStatus}` : "";
 		console.log(
-			`  ${document.id} - ${document.title} (path: ${pathText}, type: ${document.type}, tags: ${tagsText})${scoreText}`,
+			`  ${document.id} - ${document.title} (path: ${pathText}, type: ${document.type}${statusText}, tags: ${tagsText})${scoreText}`,
 		);
 		console.log(`    View: backlog doc view ${document.id}`);
 	}
@@ -4803,6 +4805,11 @@ boardCmd
 	});
 
 const docCmd = program.command("doc");
+const decisionStatusHelp = {
+	name: "status",
+	type: choiceType(DECISION_STATUSES),
+	description: "Decision documents only. New decisions default to proposed",
+};
 
 addHelpSchema(docCmd.command("create <title>"), {
 	required: [{ name: "title", type: "String", description: "Document title" }],
@@ -4813,16 +4820,21 @@ addHelpSchema(docCmd.command("create <title>"), {
 			description: "Subdirectory under backlog/docs; absolute paths and .. are rejected",
 		},
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
+		decisionStatusHelp,
 		{ name: "plain", type: "Boolean", description: "Use plain text output" },
-		{ name: "content", type: "Markdown", description: "Initial document body" },
+		{ name: "content", type: "Markdown", description: "Initial body. For type decision, omit to use the template" },
 	],
 	writes: "Creates a document markdown file under the configured docs directory",
 	output: "Created document ID and path",
-	examples: ['backlog doc create "API Guidelines" -p guides/api --content "# API Guidelines"'],
+	examples: [
+		'backlog doc create "API Guidelines" -p guides/api --content "# API Guidelines"',
+		'backlog doc create "Storage choice" --type decision',
+	],
 })
 	.option("--content <content>", "initial document markdown content")
 	.option("-p, --path <path>")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
+	.option("--status <status>", decisionStatusHelp.description)
 	// Accepted so agent guidance that always passes --plain works; create output is already plain text.
 	.option("--plain", "use plain text output")
 	.action(async (title: string, options) => {
@@ -4831,8 +4843,9 @@ addHelpSchema(docCmd.command("create <title>"), {
 		const document = await core.createDocumentFromInput({
 			title: title as string,
 			type: (options.type || "other") as DocType["type"],
+			decisionStatus: options.status,
 			path: options.path,
-			content: options.content ?? "",
+			content: options.content,
 		});
 		console.log(`Created document ${document.id}`);
 		if (document.path) {
@@ -4847,31 +4860,33 @@ addHelpSchema(docCmd.command("update <docId>"), {
 		{ name: "content", type: "Markdown", description: "Replacement document body" },
 		{ name: "path", type: "Docs-relative path", description: "Move document under backlog/docs" },
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
+		decisionStatusHelp,
 		{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
 	],
 	writes: "Updates document content, metadata, or docs-relative path",
 	output: "Updated document ID and path",
-	examples: ['backlog doc update doc-1 --content "Updated markdown"', "backlog doc update doc-1 -p guides"],
+	examples: [
+		'backlog doc update doc-1 --content "Updated markdown"',
+		"backlog doc update doc-1 -p guides",
+		"backlog doc update doc-1 --status accepted",
+	],
 })
 	.description("update a document")
 	.option("--title <title>", "update document title")
 	.option("--content <content>", "replace document markdown content")
 	.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
+	.option("--status <status>", decisionStatusHelp.description)
 	.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
 	.action(async (docId: string, options) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const existingDocument = await core.getDocument(docId);
-		if (!existingDocument) {
-			throw new Error(documentNotFoundMessage(docId));
-		}
-
 		const document = await core.updateDocumentFromInput({
 			id: docId,
 			title: options.title,
-			content: options.content ?? existingDocument.rawContent,
+			content: options.content,
 			type: options.type,
+			decisionStatus: options.status,
 			path: options.path,
 			...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
 		});
@@ -4945,7 +4960,7 @@ const docListCommand = addHelpSchema(docCmd.command("list"), {
 		...LIST_WINDOW_HELP_FIELDS,
 		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
 	],
-	output: `Document list with IDs, titles, types, paths, and tags, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
+	output: `Document IDs, titles and decision statuses, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
 	examples: ["backlog doc list --plain", "backlog doc list --max-count 20 --plain"],
 });
 addListWindowOptions(docListCommand)
@@ -4956,7 +4971,9 @@ addListWindowOptions(docListCommand)
 		const { outputMode, listWindow } = listOutput;
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const docs = await core.filesystem.listDocuments();
+		const docs = (await core.filesystem.listDocuments()).map((doc) =>
+			doc.decisionStatus ? { ...doc, title: `${doc.title} [${doc.decisionStatus}]` } : doc,
+		);
 
 		// Plain text output for non-interactive environments
 		if (outputMode !== "interactive" || docs.length === 0) {

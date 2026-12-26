@@ -1,5 +1,5 @@
 import { type DocumentChangeResult, describeDocumentChange } from "../../../core/backlog.ts";
-import type { Document, DocumentSearchResult } from "../../../types/index.ts";
+import type { Document, DocumentCreateInput, DocumentSearchResult, DocumentUpdateInput } from "../../../types/index.ts";
 import { documentNotFoundMessage } from "../../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../../utils/entity-id.ts";
 import { formatUtcDateForDisplay } from "../../../utils/utc-date-display.ts";
@@ -16,22 +16,8 @@ export type DocumentViewArgs = {
 	id: string;
 };
 
-export type DocumentCreateArgs = {
-	title: string;
-	content: string;
-	type?: Document["type"];
-	path?: string;
-	tags?: string[];
-};
-
-export type DocumentUpdateArgs = {
-	id: string;
-	title?: string;
-	content: string;
-	type?: Document["type"];
-	path?: string;
-	tags?: string[];
-};
+export type DocumentCreateArgs = DocumentCreateInput;
+export type DocumentUpdateArgs = DocumentUpdateInput;
 
 export type DocumentSearchArgs = {
 	query: string;
@@ -44,6 +30,7 @@ export class DocumentHandlers {
 	private formatDocumentSummaryLine(document: Document): string {
 		const metadata: string[] = [
 			`type: ${document.type}`,
+			...(document.decisionStatus ? [`status: ${document.decisionStatus}`] : []),
 			`path: ${document.path ?? "(unknown)"}`,
 			`created: ${formatUtcDateForDisplay(document.createdDate, { appendUtcLabel: true })}`,
 		];
@@ -137,13 +124,7 @@ export class DocumentHandlers {
 
 	async createDocument(args: DocumentCreateArgs): Promise<CallToolResult> {
 		const document = await this.changeDocument("Failed to create document", () =>
-			this.core.createDocumentFromInput({
-				title: args.title,
-				content: args.content,
-				type: args.type,
-				path: args.path,
-				tags: args.tags,
-			}),
+			this.core.createDocumentFromInput(args),
 		);
 		return await formatDocumentCallResult(document, {
 			summaryLines: ["Document created successfully."],
@@ -154,14 +135,7 @@ export class DocumentHandlers {
 		await this.loadDocumentOrThrow(args.id);
 
 		const document = await this.changeDocument("Failed to update document", () =>
-			this.core.updateDocumentFromInput({
-				id: args.id,
-				content: args.content,
-				title: args.title,
-				type: args.type,
-				path: args.path,
-				tags: args.tags,
-			}),
+			this.core.updateDocumentFromInput(args),
 		);
 		return await formatDocumentCallResult(document, {
 			summaryLines: ["Document updated successfully."],
@@ -224,7 +198,8 @@ export class DocumentHandlers {
 		for (const result of documents) {
 			const { document } = result;
 			const scoreText = this.formatScore(result.score);
-			lines.push(`  ${document.id} - ${document.title} (${document.path ?? "(unknown)"})${scoreText}`);
+			const status = document.decisionStatus ? ` [${document.decisionStatus}]` : "";
+			lines.push(`  ${document.id} - ${document.title}${status} (${document.path ?? "(unknown)"})${scoreText}`);
 		}
 
 		return {

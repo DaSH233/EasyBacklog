@@ -1,7 +1,8 @@
-import { DOCUMENT_TYPE_VALUES } from "../../../types/index.ts";
+import { DECISION_STATUSES, DOCUMENT_TYPE_VALUES } from "../../../types/index.ts";
 import type { JsonSchema } from "../../validation/validators.ts";
 
 const DOCUMENT_TYPE_ENUM = [...DOCUMENT_TYPE_VALUES];
+const decisionStatus = { type: "string", enum: [...DECISION_STATUSES] };
 
 export const documentListSchema: JsonSchema = {
 	type: "object",
@@ -39,6 +40,7 @@ export const documentDeleteSchema: JsonSchema = documentViewSchema;
 export const documentCreateSchema: JsonSchema = {
 	type: "object",
 	properties: {
+		decisionStatus,
 		title: {
 			type: "string",
 			minLength: 1,
@@ -62,13 +64,14 @@ export const documentCreateSchema: JsonSchema = {
 			maxItems: 50,
 		},
 	},
-	required: ["title", "content"],
+	required: ["title"],
 	additionalProperties: false,
 };
 
 export const documentUpdateSchema: JsonSchema = {
 	type: "object",
 	properties: {
+		decisionStatus,
 		id: {
 			type: "string",
 			minLength: 1,
@@ -97,7 +100,7 @@ export const documentUpdateSchema: JsonSchema = {
 			maxItems: 50,
 		},
 	},
-	required: ["id", "content"],
+	required: ["id"],
 	additionalProperties: false,
 };
 

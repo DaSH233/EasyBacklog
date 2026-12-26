@@ -38,6 +38,7 @@ import {
 	type TaskUpdateInput,
 } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
+import { decisionTemplate, documentDecisionStatus } from "../utils/document-decision.ts";
 import { documentIdKey, documentNotFoundMessage, findDocumentById, normalizeDocumentId } from "../utils/document-id.ts";
 import { getDocumentSubPathFromRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
@@ -4352,14 +4353,16 @@ export class Core {
 		const subPath = normalizeDocumentSubPath(input.path);
 		const tags = normalizeStringList(input.tags);
 		const type = normalizeDocumentTypeInput(input.type) ?? "other";
+		const decisionStatus = documentDecisionStatus(type, input.decisionStatus);
 		const document = await this.withCreateLock(async () => {
 			const id = normalizeDocumentId(await generateNextDocId(this));
 			const document: Document = {
 				id,
 				title,
 				type,
+				decisionStatus,
 				createdDate: formatUtcTimestamp(),
-				rawContent: input.content ?? "",
+				rawContent: input.content ?? (type === "decision" ? decisionTemplate() : ""),
 				...(tags && tags.length > 0 && { tags }),
 			};
 
@@ -4391,6 +4394,10 @@ export class Core {
 
 		const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
 		const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
+		const decisionStatus = documentDecisionStatus(
+			type,
+			input.decisionStatus === undefined && type === "decision" ? existingDoc.decisionStatus : input.decisionStatus,
+		);
 		const subPath =
 			input.path === undefined
 				? getDocumentSubPathFromRelativePath(existingDoc.path)
@@ -4400,7 +4407,8 @@ export class Core {
 			id: normalizeDocumentId(existingDoc.id),
 			title: normalizedTitle ?? existingDoc.title,
 			type,
-			rawContent: input.content,
+			decisionStatus,
+			rawContent: input.content ?? existingDoc.rawContent,
 			updatedDate: formatUtcTimestamp(),
 			tags: tags && tags.length > 0 ? tags : undefined,
 		};

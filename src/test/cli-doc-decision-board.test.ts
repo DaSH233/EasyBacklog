@@ -46,6 +46,25 @@ describe("CLI Integration", () => {
 			expect(help).toContain("content: Markdown");
 		});
 
+		it("creates a templated decision and changes its status without replacing its body", async () => {
+			await $`bun ${CLI_PATH} doc create Storage --type decision`.cwd(TEST_DIR).quiet();
+			const core = new Core(TEST_DIR);
+			const created = await core.getDocument("doc-1");
+			expect(created?.decisionStatus).toBe("proposed");
+			expect(created?.rawContent).toContain("## Alternatives");
+			expect(created?.rawContent).toContain("## Consequences");
+			await $`bun ${CLI_PATH} doc update doc-1 --status accepted`.cwd(TEST_DIR).quiet();
+			expect(await core.getDocument("doc-1")).toMatchObject({
+				type: "decision",
+				decisionStatus: "accepted",
+				rawContent: created?.rawContent,
+			});
+			expect(await $`bun ${CLI_PATH} doc list --plain`.cwd(TEST_DIR).text()).toContain("Storage [accepted]");
+			const invalid = await $`bun ${CLI_PATH} doc update doc-1 --status invalid`.cwd(TEST_DIR).quiet().nothrow();
+			expect(invalid.exitCode).not.toBe(0);
+			expect((await core.getDocument("doc-1"))?.decisionStatus).toBe("accepted");
+		});
+
 		it("should create and list documents", async () => {
 			const core = new Core(TEST_DIR);
 			const doc: Document = {
@@ -171,7 +190,7 @@ describe("CLI Integration", () => {
 				.nothrow();
 			expect(invalidType.exitCode).not.toBe(0);
 			expect(invalidType.stderr.toString()).toContain(
-				"Document type must be one of: readme, guide, specification, other.",
+				"Document type must be one of: readme, guide, specification, other, decision.",
 			);
 
 			const unsafePath = await $`bun ${CLI_PATH} doc update doc-1 --content "Nope" -p ../outside`

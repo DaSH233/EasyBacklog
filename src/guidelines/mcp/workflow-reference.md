@@ -19,7 +19,8 @@ Read only for the operation you need. Core workflow and verification rules remai
 - `definition_of_done_defaults_upsert` — replace project-level Definition of Done defaults in config
 - `document_list` — list documents, including type, path, timestamps, and tags
 - `document_view` — view document metadata and markdown content
-- `document_create` — create a document with title, content, optional type/tags, and optional docs-directory-relative path
+- `document_create` — create a document with title, optional content, type, tags, and docs-directory-relative path. For type `decision`, omit content to start from the template.
+- Set `decisionStatus` on decision documents only. Use `proposed` (default), `accepted`, `rejected`, or `superseded`. Pass only `id` and `decisionStatus` to `document_update` to keep the body intact.
 - `document_update` — update document content, optional title/type/tags, and optional docs-directory-relative path
 - `document_archive` moves a document's file unchanged to the same relative path under `backlog/archive/docs/`. The ID stays reserved. An archived document leaves `document_list` and `document_search`, stays viewable with `document_view`, and is read-only: `document_update` on it fails until it is restored. No task is changed; the result names the tasks and drafts whose documentation list names the moved file.
 - `document_restore` moves an archived document's file back, unchanged, to the same relative path under `backlog/docs/`. The document keeps its ID and can be updated again. A file already at that path is never replaced.

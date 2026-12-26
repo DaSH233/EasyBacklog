@@ -217,13 +217,16 @@ export interface Milestone {
 	readonly rawContent: string; // Raw markdown content without frontmatter
 }
 
-export const DOCUMENT_TYPE_VALUES = ["readme", "guide", "specification", "other"] as const;
+export const DOCUMENT_TYPE_VALUES = ["readme", "guide", "specification", "other", "decision"] as const;
 export type DocumentType = (typeof DOCUMENT_TYPE_VALUES)[number];
+export const DECISION_STATUSES = ["proposed", "accepted", "rejected", "superseded"] as const;
+export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 
 export interface Document {
 	id: string;
 	title: string;
 	type: DocumentType;
+	decisionStatus?: DecisionStatus;
 	createdDate: string;
 	updatedDate?: string;
 	rawContent: string; // Raw markdown content without frontmatter
@@ -239,22 +242,24 @@ export interface Document {
 	archived?: boolean;
 }
 
-export interface DocumentCreateInput {
+export type DocumentCreateInput = {
 	title: string;
 	content?: string;
 	type?: Document["type"];
+	decisionStatus?: DecisionStatus;
 	path?: string;
 	tags?: string[];
-}
+};
 
-export interface DocumentUpdateInput {
+export type DocumentUpdateInput = {
 	id: string;
-	content: string;
+	content?: string;
 	title?: string;
 	type?: Document["type"];
+	decisionStatus?: DecisionStatus;
 	path?: string | null;
 	tags?: string[];
-}
+};
 
 export type SearchResultType = "task" | "document";
 

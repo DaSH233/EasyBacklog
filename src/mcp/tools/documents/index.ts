@@ -50,7 +50,7 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 		{
 			name: "document_create",
 			description:
-				"Create a EasyBacklog document using the shared core document pipeline, with optional docs subdirectory path",
+				"Create a document with an optional path. For type decision, omit content for the template. decisionStatus defaults to proposed.",
 			inputSchema: documentCreateSchema,
 			annotations: { title: "Create Document", destructiveHint: false },
 		},
@@ -62,7 +62,7 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 		{
 			name: "document_update",
 			description:
-				"Update an existing EasyBacklog document's content, optional title, metadata, and optional docs subdirectory path",
+				"Update a document's content, title, metadata or path. Set decisionStatus on a decision document. Omitted content is preserved.",
 			inputSchema: documentUpdateSchema,
 			annotations: { title: "Update Document", destructiveHint: false },
 		},
