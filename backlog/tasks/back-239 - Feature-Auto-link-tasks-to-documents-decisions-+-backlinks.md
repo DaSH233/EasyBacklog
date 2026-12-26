@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@Codex'
 created_date: 2025-08-17 16:54
-updated_date: '2026-11-09T08:41:00Z'
+updated_date: '2026-12-26T14:07:00Z'
 labels:
   - web
   - enhancement
@@ -14,6 +14,29 @@ dependencies: []
 references:
   - >-
     https://github.com/DaSH233/EasyBacklog/commit/94f70c81fd979129aaaaa0131eedcd67ac3352cd
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/b435235be3bab715f27013429e51d43d1f1d87c5
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/fe7d161c1fb5d9a0e72edc66add40787c0453d5e
+modified_files:
+  - src/core/decisions.ts
+  - src/core/document-backlinks.ts
+  - src/markdown/record-links.ts
+  - src/server/index.ts
+  - src/test/decision-removal.test.ts
+  - src/test/record-links.test.tsx
+  - src/test/server-documents-endpoint.test.ts
+  - src/test/web-record-archive.test.tsx
+  - src/utils/task-id.ts
+  - src/web/App.tsx
+  - src/web/components/DecisionsPage.tsx
+  - src/web/components/MermaidMarkdown.tsx
+  - src/web/components/ReferencedBy.tsx
+  - src/web/contexts/TaskIdIndexContext.tsx
+  - src/web/lib/api.ts
+  - src/web/locales/zh-CN.json
+  - src/web/utils/task-id-links.ts
+  - README.md
 priority: medium
 ordinal: 6000
 ---
