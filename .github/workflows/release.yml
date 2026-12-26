@@ -10,6 +10,11 @@ on:
         required: true
         type: string
 
+      resume_launcher_for:
+        description: "From main only, resume the launcher for the latest stable release (vX.Y.Z)"
+        required: false
+        type: string
+
 permissions:
   contents: write
   id-token: write
@@ -18,6 +23,9 @@ env:
   NODE_OPTIONS: --use-openssl-ca
   NODE_USE_SYSTEM_CA: '0'
   BUN_VERSION: 1.4.4
+  RELEASE_TAG: ${{ inputs.resume_launcher_for || github.ref_name }}
+  EXPECTED_COMMIT: ${{ inputs.prepared_commit }}
+  RESUME_TAG: ${{ inputs.resume_launcher_for }}
 
 jobs:
   prepare-release:
@@ -143,23 +151,25 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-      - name: Verify prepared release source
+      - &verify-source
+        name: Verify prepared release source
         shell: bash
         env:
-          EXPECTED_COMMIT: ${{ inputs.prepared_commit }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != refs/tags/v*.*.* || "$GITHUB_SHA" != "$EXPECTED_COMMIT" ]]; then
-            echo "Release must run at the expected prepared tag commit." >&2
-            exit 1
+          if [[ -n "$RESUME_TAG" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" | node .github/scripts/release-guard.mjs source
+          else
+            node .github/scripts/release-guard.mjs source
           fi
-          git fetch --no-tags origin "$GITHUB_REF"
+          git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
           test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$EXPECTED_COMMIT"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-          test "$(jq -r .version package.json)" = "${GITHUB_REF#refs/tags/v}"
+          test "$(git show "$EXPECTED_COMMIT:package.json" | jq -r .version)" = "${RELEASE_TAG#v}"
 
   build:
     needs: verify-source
+    if: inputs.resume_launcher_for == ''
     name: build-${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -206,7 +216,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          BACKLOG_BUILD_VERSION="${GITHUB_REF##refs/tags/v}" \
+          BACKLOG_BUILD_VERSION="${RELEASE_TAG#v}" \
             BACKLOG_BUILD_TARGET="${{ matrix.target }}" \
             BACKLOG_BUILD_OUTFILE="dist/${{ env.BIN }}" \
             bun scripts/build.ts
@@ -228,16 +238,24 @@ jobs:
           path: ${{ env.BIN }}
 
   npm-publish:
-    needs: [build, verify-platform-packages]
+    needs: verify-platform-packages
+    if: ${{ !cancelled() && needs.verify-platform-packages.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - *secure-tls
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.prepared_commit }}
+          path: prepared
+      - name: Verify launcher checkout
+        run: test "$(git -C prepared rev-parse HEAD)" = "$EXPECTED_COMMIT"
       - name: Prepare npm package
         shell: bash
         run: |
+          cd prepared
           mkdir -p dist
           cp scripts/cli.cjs dist/cli.js
           cp scripts/resolveBinary.cjs dist/resolveBinary.cjs
@@ -246,7 +264,8 @@ jobs:
       - name: Create npm-ready package.json
         shell: bash
         run: |
-          TAG="${GITHUB_REF##refs/tags/v}"
+          cd prepared
+          TAG="${RELEASE_TAG#v}"
           jq 'del(.devDependencies,.patchedDependencies,.overrides,.scripts.prepare,.scripts.preinstall,.type) |
               .version = "'$TAG'" |
               .bin = {backlog:"cli.js"} |
@@ -264,14 +283,23 @@ jobs:
           set -euo pipefail
           npm install -g npm@12.2.1
           npm --version
+      - *verify-source
+      - name: Check launcher availability
+        id: launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$(node .github/scripts/release-guard.mjs launcher)"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [[ "$state" == verified ]]; then echo "Launcher already published from $EXPECTED_COMMIT"; fi
       - name: Dry run trusted publish
-        run: |
-          cd dist
-          npm publish --access public --dry-run
+        if: steps.launcher.outputs.state == 'missing'
+        working-directory: prepared/dist
+        run: npm publish --access public --dry-run
       - name: Publish to npm
-        run: |
-          cd dist
-          npm publish --access public
+        if: steps.launcher.outputs.state == 'missing'
+        working-directory: prepared/dist
+        run: npm publish --access public
 
   publish-binaries:
     needs: build
@@ -371,7 +399,11 @@ jobs:
 
   verify-platform-packages:
     name: verify-platform-packages-${{ matrix.os }}
-    needs: publish-binaries
+    needs: [verify-source, publish-binaries]
+    if: >-
+      ${{ !cancelled() && needs.verify-source.result == 'success' &&
+          (needs.publish-binaries.result == 'success' ||
+          (inputs.resume_launcher_for != '' && needs.publish-binaries.result == 'skipped')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -383,6 +415,10 @@ jobs:
         with:
           node-version: 26.12.1
           registry-url: https://registry.npmjs.org
+      - uses: actions/checkout@v7.0.1
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          ref: ${{ github.sha }}
       - name: Use current npm
         shell: bash
         run: npm install -g npm@12.2.1
@@ -392,7 +428,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          VERSION="${GITHUB_REF##refs/tags/v}"
+          VERSION="${RELEASE_TAG#v}"
           MAX_ATTEMPTS=40
           SLEEP_SECONDS=15
           PACKAGE_NAME="$(node -e 'const map = { win32: "windows", darwin: "darwin", linux: "linux" }; const platform = map[process.platform]; const arch = process.arch; if (!platform || !["x64","arm64"].includes(arch)) { process.exit(1); } process.stdout.write(`easybacklog-${platform}-${arch}`);')"
@@ -426,50 +462,15 @@ jobs:
 
           echo "Timed out waiting for ${PACKAGE_NAME}@${VERSION}."
           exit 1
-      - name: Wait for all platform package metadata (Linux only)
-        if: ${{ matrix.os == 'ubuntu-latest' }}
-        shell: bash
-        run: |
-          set -uo pipefail
-          VERSION="${GITHUB_REF##refs/tags/v}"
-          MAX_ATTEMPTS=40
-          SLEEP_SECONDS=15
-          PACKAGES=(
-            "easybacklog-linux-x64"
-            "easybacklog-linux-arm64"
-            "easybacklog-darwin-x64"
-            "easybacklog-darwin-arm64"
-            "easybacklog-windows-x64"
-            "easybacklog-windows-arm64"
-          )
-
-          for pkg in "${PACKAGES[@]}"; do
-            resolved=0
-            for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
-              version="$(npm view "${pkg}@${VERSION}" version 2>/dev/null || true)"
-              if [[ "$version" == "$VERSION" ]]; then
-                echo "Metadata visible: ${pkg}@${VERSION} (attempt ${attempt}/${MAX_ATTEMPTS})."
-                resolved=1
-                break
-              fi
-
-              echo "Attempt ${attempt}/${MAX_ATTEMPTS} metadata miss for ${pkg}@${VERSION}."
-              if [[ "$attempt" -lt "$MAX_ATTEMPTS" ]]; then
-                sleep "$SLEEP_SECONDS"
-              fi
-            done
-
-            if [[ "$resolved" -ne 1 ]]; then
-              echo "Timed out waiting for metadata: ${pkg}@${VERSION}."
-              exit 1
-            fi
-          done
+      - name: Verify all six platform versions and source commits
+        if: matrix.os == 'ubuntu-latest'
+        run: node .github/scripts/release-guard.mjs platforms
       - name: Wait for platform package installability (Windows)
         if: ${{ matrix.os == 'windows-latest' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $Version = $env:GITHUB_REF_NAME.TrimStart("v")
+          $Version = $env:RELEASE_TAG.TrimStart("v")
           $MaxAttempts = 40
           $SleepSeconds = 15
           $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
@@ -519,7 +520,8 @@ jobs:
 
   install-sanity:
     name: install-sanity-${{ matrix.os }}
-    needs: [publish-binaries, npm-publish]
+    needs: npm-publish
+    if: ${{ !cancelled() && needs.npm-publish.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -536,7 +538,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          VERSION="${GITHUB_REF##refs/tags/v}"
+          VERSION="${RELEASE_TAG#v}"
           MAX_ATTEMPTS=40
           SLEEP_SECONDS=15
           EXPECTED_PACKAGE="$(node -e 'const map = { win32: "windows", darwin: "darwin", linux: "linux" }; const platform = map[process.platform]; const arch = process.arch; if (!platform || !["x64","arm64"].includes(arch)) { process.exit(1); } process.stdout.write(`easybacklog-${platform}-${arch}`);')"
@@ -577,7 +579,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $Version = $env:GITHUB_REF_NAME.TrimStart("v")
+          $Version = $env:RELEASE_TAG.TrimStart("v")
           $MaxAttempts = 40
           $SleepSeconds = 15
           $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
@@ -666,21 +668,26 @@ jobs:
           files: binaries/*
 
   sync-version:
-    needs: [github-release, npm-publish, install-sanity]
+    needs: [github-release, install-sanity]
+    if: >-
+      ${{ !cancelled() && needs.install-sanity.result == 'success' &&
+          (needs.github-release.result == 'success' ||
+          (inputs.resume_launcher_for != '' && needs.github-release.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - *secure-tls
       - uses: actions/checkout@v7.0.1
         with:
           ref: main
+      - *verify-source
       - name: Sync version to tag
         shell: bash
         run: |
-          TAG="${GITHUB_REF##refs/tags/v}"
+          TAG="${RELEASE_TAG#v}"
           jq ".version = \"$TAG\"" package.json > tmp.json && mv tmp.json package.json
       - name: Commit version bump
         uses: stefanzweifel/git-auto-commit-action@v7.2.0
         with:
-          commit_message: "chore: sync package.json version to ${{ github.ref_name }} [skip ci]"
+          commit_message: "chore: sync package.json version to ${{ env.RELEASE_TAG }} [skip ci]"
           branch: main
           file_pattern: package.json
