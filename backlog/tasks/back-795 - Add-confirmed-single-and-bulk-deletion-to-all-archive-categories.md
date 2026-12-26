@@ -5,12 +5,29 @@ status: Done
 assignee:
   - '@Codex'
 created_date: '2026-10-29T09:09:00Z'
-updated_date: '2026-11-09T08:41:00Z'
+updated_date: '2026-12-26T15:43:00Z'
 labels: []
 dependencies: []
 references:
   - >-
     https://github.com/DaSH233/EasyBacklog/commit/94f70c81fd979129aaaaa0131eedcd67ac3352cd
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/efb82e161caf8e8f5ed49e6cedb5b5af28f378a2
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/905e40f6ba78f3052d40f87cd17ca7a438af689b
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/7fe8a4d5b40aec66576d52b91aece969aac88043
+modified_files:
+  - src/core/backlog.ts
+  - src/server/index.ts
+  - src/types/index.ts
+  - src/web/components/ArchiveDeletion.tsx
+  - src/web/lib/api.ts
+  - src/web/lib/removal-preview.ts
+  - src/web/locales/zh-CN.json
+  - src/test/server-demote-endpoint.test.ts
+  - src/test/vacated-task-references.test.ts
+  - README.md
 ordinal: 405000
 ---
 
