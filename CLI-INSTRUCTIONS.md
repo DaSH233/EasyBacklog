@@ -84,7 +84,10 @@ Humans and agents can run `backlog instructions` for workflow guides and `backlo
 | Add final summary | `backlog task edit 7 --final-summary "Completion summary"` |
 | Append final summary | `backlog task edit 7 --append-final-summary "More details"` |
 | Clear final summary | `backlog task edit 7 --clear-final-summary` |
-| Add deps    | `backlog task edit 7 --dep task-1 --dep task-2`     |
+| Add deps | `backlog task edit 7 --add-dep task-1 --add-dep task-2` |
+| Remove a dependency | `backlog task edit 7 --remove-dep task-2` |
+| Change modified files | `backlog task edit 7 --add-modified-file src/app.ts --remove-modified-file src/old.ts` |
+| Clear lists | `backlog task edit 7 --clear-deps --clear-assignees --clear-modified-files` |
 | Set due date | `backlog task edit 7 --due-date 2026-08-10` |
 | Clear due date | `backlog task edit 7 --clear-due-date` |
 | Archive     | `backlog task archive 7` (move a task in any status off the board) |
@@ -149,9 +152,15 @@ Each successful response is one pretty-printed JSON document followed by a newli
 | `draft list --json` | `{ "schemaVersion": 1, "kind": "draft-list", "drafts": [...] }` |
 | `search [query] --json` | `{ "schemaVersion": 1, "kind": "search", "results": [...] }` |
 
-Task list and task search results use these compact fields: `id`, `title`, `status`, `archived`, `type`, `priority`, `project`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, and `isReady`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` is the number of checked acceptance criteria and `acceptanceCriteriaCount` is the total; both are `0` when the task has no acceptance criteria. `project` reports the task's `project:` frontmatter and is `null` when the task has none. Setting or filtering by it requires a `projects:` list in the project config. `isReady` is derived from the whole visible corpus at read time and never stored: it is `true` when the task is unfinished and every dependency it names resolved to a completed task, and `false` for a finished task or one whose dependencies are unfinished, unknown, or ambiguous. It is the same verdict `task list --ready` filters on. Draft list entries carry the same fields without `isReady`, because readiness is computed against tasks only.
+Each acceptance criterion and Definition of Done item must fit on one logical line, including defaults. Repeat the flag for more items. Apply `--check-ac` and `--check-dod` with the status change to finish in one edit. Only pass `--force` with explicit user approval to leave items unchecked.
 
-Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencies`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `comments`, and `finalSummary`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment entries contain `index`, `body`, `createdAt`, and `author`.
+Use `--add-dep` and `--remove-dep` for individual dependencies and `--add-modified-file` and `--remove-modified-file` for individual paths. `--dep` and `--modified-file` replace the respective lists. Omit untouched fields. Use one operation per field, with add and remove allowed together for distinct values. Clear lists with `--clear-deps`, `--clear-assignees`, `--clear-refs`, `--clear-docs` or `--clear-modified-files`. Legacy empty arguments for assignees, dependencies, references and documentation still work with a warning. Use `--clear-content` alone to erase an existing document body.
+
+Use `backlog milestone list --json --show-completed` to look up IDs. The version 1 `milestone-list` result includes `id`, `title`, `doneCount`, `total`, `isCompleted` and optional `dueDate`. Only assign an existing ID or a unique title. A null ID is a historical task value without a matching file. `task list --ready` selects unique tasks in the initial status with satisfied dependencies. Open questions are reported separately.
+
+Task list and task search results use these compact fields: `id`, `title`, `status`, `archived`, `type`, `priority`, `project`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, `dependencies`, `needsFeedback`, `openQuestionCount`, `isBlocked` and `isReady`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` is the number of checked acceptance criteria and `acceptanceCriteriaCount` is the total; both are `0` when the task has no acceptance criteria. `project` reports the task's `project:` frontmatter and is `null` when the task has none. Setting or filtering by it requires a `projects:` list in the project config. `isReady` requires a unique, active task in the first configured status with all dependencies completed. Archived dependencies count by status. `isBlocked` reports unresolved or unfinished dependencies. Both may be false for work in progress. `needsFeedback` and `openQuestionCount` report open questions separately. Draft summaries omit both readiness flags.
+
+Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `comments`, and `finalSummary`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment entries contain `index`, `body`, `createdAt`, and `author`.
 
 Task view also carries `dependencyGraph`, a property of the task detail that is derived from the whole visible corpus at read time and never stored in the Markdown file. `task.dependencies` stays the task's own list of direct dependency IDs, unchanged. `task.dependencyGraph` contains `root` (the selected task's ID), `nodes`, and `edges`. Each edge is `{ "from": ..., "to": ... }` and always points from the task that declares the dependency to the task it depends on, so `to` blocks `from`. Each node contains `id`, `title`, `status`, `state`, `completed`, `dependencyDepth`, and `dependentDepth`. The two depths are the shortest hop counts from the root: `0` is the root itself, `1` is a direct relationship, anything higher is transitive, and `null` means the node is not reachable in that direction. Nodes are listed root first and then by task ID, edges by `from` and then `to`. See "Dependency Management" for what the graph covers and how it reports identities it cannot resolve.
 
@@ -260,6 +269,7 @@ Milestones are managed through milestone files. Use CLI commands instead of edit
 
 | Action | Example |
 |--------|---------|
+| List milestone IDs and progress | `backlog milestone list --show-completed --json` |
 | List milestones | `backlog milestone list --plain` |
 | List completed milestones too | `backlog milestone list --show-completed --plain` |
 | Add milestone | `backlog milestone add "Release 1.0"` |
@@ -311,8 +321,8 @@ Manage task dependencies to express execution order:
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
-| Add dependencies | `backlog task edit 7 --dep task-1 --dep task-2`     |
-| Add multiple deps | `backlog task edit 7 --dep task-1,task-5,task-9`    |
+| Add dependencies | `backlog task edit 7 --add-dep task-1 --add-dep task-2`     |
+| Replace dependencies | `backlog task edit 7 --dep task-1,task-5,task-9`    |
 | Create with deps | `backlog task create "Feature" --dep task-1,task-2` |
 | View dependencies | `backlog task 7` (shows dependencies in task view)  |
 | Validate dependencies | Use task commands to automatically validate dependencies |
@@ -513,4 +523,4 @@ backlog completion install --shell pwsh
 
 Full documentation: See [completions/README.md](completions/README.md) for detailed installation instructions, troubleshooting, and examples.
 
-Create a document with its body in one step: `backlog doc create "Guide" --content "Initial markdown"`. Omit `--content` to use the selected type's English Markdown template. The default type is `other`. Pass `--content ""` for a blank document and real newlines for multiline Markdown. Changing the type with `doc update` preserves the body unless you supply new content.
+Create a document with its body in one step: `backlog doc create "Guide" --content "Initial markdown"`. Omit `--content` to use the selected type's English Markdown template. The default type is `other`. Pass `--content ""` for a blank document and real newlines for multiline Markdown. Changing the type with `doc update` preserves the body unless you supply new content. Use `backlog doc update doc-1 --clear-content` to clear an existing body. Combining it with `--content` is an error. An empty update argument still works with a deprecation warning.

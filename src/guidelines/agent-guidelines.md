@@ -567,7 +567,7 @@ backlog search --modified-file src/server/api.ts --plain
 | Add final summary | `backlog task edit 42 --final-summary "PR-style summary"` |
 | Append final summary | `backlog task edit 42 --append-final-summary "More details"` |
 | Clear final summary | `backlog task edit 42 --clear-final-summary` |
-| Add dependencies | `backlog task edit 42 --dep task-1 --dep task-2`         |
+| Add dependencies | `backlog task edit 42 --add-dep task-1 --add-dep task-2`         |
 | Replace references | `backlog task edit 42 --ref src/api.ts --ref https://github.com/issue/123` |
 | Add references   | `backlog task edit 42 --add-ref src/api.ts --add-ref https://github.com/issue/123` |
 | Remove references | `backlog task edit 42 --remove-ref src/api.ts` |
@@ -792,6 +792,14 @@ backlog doc delete doc-1
 - Removing a document takes two steps: archive, then delete. Delete works only on an archived document, asks no question, removes the file and releases the ID once no other file and no committed file on any branch uses the number.
 - Archiving or deleting a document changes no task. The command prints the tasks and drafts whose documentation list names the moved or removed file; update those entries yourself.
 - Prefer CLI, MCP, or Web document APIs over ad-hoc file writes so frontmatter and metadata remain valid.
+
+### Safe updates
+
+Each acceptance criterion and Definition of Done item must fit on one logical line, including defaults. Repeat the flag for more items. Apply `--check-ac` and `--check-dod` with the status change to finish in one edit. Only pass `--force` with explicit user approval to leave items unchecked.
+
+Use `--add-dep` and `--remove-dep` for individual dependencies and `--add-modified-file` and `--remove-modified-file` for individual paths. `--dep` and `--modified-file` replace the respective lists. Omit untouched fields. Use one operation per field, with add and remove allowed together for distinct values. Clear lists with `--clear-deps`, `--clear-assignees`, `--clear-refs`, `--clear-docs` or `--clear-modified-files`. Legacy empty arguments for assignees, dependencies, references and documentation still work with a warning. Use `--clear-content` alone to erase an existing document body.
+
+Use `backlog milestone list --json --show-completed` to look up IDs. The version 1 `milestone-list` result includes `id`, `title`, `doneCount`, `total`, `isCompleted` and optional `dueDate`. Only assign an existing ID or a unique title. A null ID is a historical task value without a matching file. `task list --ready` selects unique tasks in the initial status with satisfied dependencies. Open questions are reported separately.
 
 ### Task Operations
 

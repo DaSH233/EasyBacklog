@@ -86,6 +86,14 @@ backlog task create 'Document `backlog init` setup' \
 
 If single quotes are not practical in your shell, escape each literal backtick before running the command. Do not rely on EasyBacklog to sanitize accidental command output after substitution.
 
+### Safe updates
+
+Each acceptance criterion and Definition of Done item must fit on one logical line, including defaults. Repeat the flag for more items. Apply `--check-ac` and `--check-dod` with the status change to finish in one edit. Only pass `--force` with explicit user approval to leave items unchecked.
+
+Use `--add-dep` and `--remove-dep` for individual dependencies and `--add-modified-file` and `--remove-modified-file` for individual paths. `--dep` and `--modified-file` replace the respective lists. Omit untouched fields. Use one operation per field, with add and remove allowed together for distinct values. Clear lists with `--clear-deps`, `--clear-assignees`, `--clear-refs`, `--clear-docs` or `--clear-modified-files`. Legacy empty arguments for assignees, dependencies, references and documentation still work with a warning. Use `--clear-content` alone to erase an existing document body.
+
+Use `backlog milestone list --json --show-completed` to look up IDs. The version 1 `milestone-list` result includes `id`, `title`, `doneCount`, `total`, `isCompleted` and optional `dueDate`. Only assign an existing ID or a unique title. A null ID is a historical task value without a matching file. `task list --ready` selects unique tasks in the initial status with satisfied dependencies. Open questions are reported separately.
+
 ### Replacing Acceptance Criteria
 
 `--acceptance-criteria` replaces the full list; repeat it for each item. Matching trimmed text keeps its check state,

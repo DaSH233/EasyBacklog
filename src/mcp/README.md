@@ -18,6 +18,10 @@ workflow instructions remain the canonical product surface.
 - [tools/workflow/](tools/workflow/) and [resources/](resources/) expose workflow guidance.
 - [../guidelines/mcp/](../guidelines/mcp/) contains the bundled MCP workflow text.
 
+Use `addDependencies`, `removeDependencies`, `addModifiedFiles` and `removeModifiedFiles` for incremental task edits. Omit untouched fields. An empty replacement array clears the list. Do not combine a replacement with additions or removals to the same list. Use `clearContent: true` in `document_update` to erase the body and omit `content`.
+
+Each acceptance criterion and Definition of Done item must fit on one logical line. When completing work, submit checklist changes and the terminal status together. Only set `force: true` with explicit user approval to leave items unchecked. Assign milestones using existing IDs or unique titles. The `ready` filter selects unique tasks in the first configured status with satisfied dependencies, independently of open questions.
+
 Omit `content` in `document_create` to start from the selected type's Markdown template. The default type is `other`. Pass `content: ""` for a blank body. Omitting `content` in `document_update` preserves the existing body.
 
 Use `task_ask` with `id`, `body` and optional `author`. Find tasks awaiting feedback with `task_list` and `needsFeedback: true`. Read the number with `task_view`, then supply `number`, `id` and `body` to `task_answer`. Answers are stored once per question.

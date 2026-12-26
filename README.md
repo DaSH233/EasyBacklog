@@ -32,6 +32,26 @@ backlog task answer BACK-1 1 "使用 UTC。" --author @alex
 
 示例中的 `BACK-1` 和问题编号请替换为实际值。终端任务列表中按 `U` 切换待回答筛选，按 `W` 提问或回答。草稿转为正式任务后可提问。
 
+## 开工与完成
+
+`backlog task list --ready --plain` 只列出处于首个工作流状态、编号唯一且所有依赖均已完成的看板任务。归档依赖按实际状态判断。进行中的任务可能既不可开工也未受阻。JSON 的 `dependencies`、`isReady`、`isBlocked` 与 `needsFeedback` 分别表示直接依赖、可开工、依赖受阻和待答问题。遇到同号冲突先运行 `backlog doctor` 查看诊断。
+
+每条验收项和完成条件只占一行，可重复传入 `--ac` 或 `--dod`。进入最后一个工作流状态前会检查本次编辑后的清单。可以在同一条命令中勾选并完成，例如 `backlog task edit 7 --check-ac 1 --check-dod 1 -s Done`。网页和终端会请求确认。CLI 的 `--force` 与 MCP 的 `force: true` 只用于用户明确同意带未完成项结束任务的情况，未勾选项保持原样。
+
+## 增量修改与里程碑
+
+```sh
+backlog task edit 7 --add-dep 2 --remove-dep 3
+backlog task edit 7 --add-modified-file src/main.ts --remove-modified-file src/old.ts
+backlog task edit 7 --clear-assignees --clear-deps --clear-modified-files
+backlog milestone list --json --show-completed
+backlog task edit 7 --milestone m-0
+```
+
+`--dep` 和 `--modified-file` 会替换对应列表。同一字段的替换、增删和清空操作不能混用。省略字段保留原值。旧版脚本中的空参数清空操作仍可用，CLI 会提示对应的清空选项。
+
+分配里程碑时需提供已有编号或唯一标题。重名时用编号。历史任务中找不到对应记录的值仍可读取和保留。列表中的 `id: null` 表示仅在任务里出现的旧值。分支和归档中已占用的编号会保留，关闭远程操作后只查本地分支。
+
 ## 安全编辑
 
 在浏览器中编辑任务、草稿或文档时，如果其他窗口、CLI 或 MCP 已修改同一份文件，编辑器会保留你的输入并提示有新版本。请先复制需要保留的内容，再点「刷新并放弃本地更改」。离开有未保存更改的文档或关闭页面时，浏览器会提示确认。
@@ -51,6 +71,8 @@ backlog task answer BACK-1 1 "使用 UTC。" --author @alex
 | 决策记录（`decision`） | 背景、备选方案、最终决策、决策理由、影响与代价、关联任务 |
 
 命令行运行 `backlog doc create "安装指南" --type guide` 可创建英文提纲。传入 `--content` 可指定正文，传入 `--content ""` 可创建空白文档。MCP 和 HTTP 创建接口的 `content` 字段遵循相同规则。
+
+`backlog doc update doc-1 --clear-content` 清空已有正文，不能同时指定 `--content`。省略正文可单独修改元数据。文档详情与决策演进都显示引用任务，依次优先标记来源问题、显式引用或正文提及。同一任务只显示一次。代码块、行内代码、现有链接和文件路径中的编号不计入正文提及。
 
 ## 决策记录
 

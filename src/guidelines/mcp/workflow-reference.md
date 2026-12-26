@@ -43,6 +43,12 @@ Read only for the operation you need. Core workflow and verification rules remai
 
 **Always operate through MCP tools. Never edit markdown files directly so relationships, metadata, and history stay consistent.**
 
+### Safe updates
+
+Use `addDependencies`, `removeDependencies`, `addModifiedFiles` and `removeModifiedFiles` for incremental task edits. Omit untouched fields. An empty replacement array clears the list. Do not combine a replacement with additions or removals to the same list. Use `clearContent: true` in `document_update` to erase the body and omit `content`.
+
+Each acceptance criterion and Definition of Done item must fit on one logical line. When completing work, submit checklist changes and the terminal status together. Only set `force: true` with explicit user approval to leave items unchecked. Assign milestones using existing IDs or unique titles. The `ready` filter selects unique tasks in the first configured status with satisfied dependencies, independently of open questions.
+
 ### Replacing Acceptance Criteria
 
 `acceptanceCriteriaSet` replaces the full list. Matching trimmed text keeps its check state, even after reordering.
