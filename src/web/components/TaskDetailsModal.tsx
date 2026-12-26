@@ -1,10 +1,12 @@
+import NewerVersionNotice from "./NewerVersionNotice";
+import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
 import { readContentViewMode, rememberContentViewMode } from "../utils/content-view-mode";
 import { useTranslation } from "../contexts/LanguageContext";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Milestone, type Task, type TaskComment } from "../../types";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
 import Modal from "./Modal";
-import { apiClient, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { apiClient, hasConflictCode, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
 import MDEditor from "./LocalizedMarkdownEditor";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
@@ -28,6 +30,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onSaved?: () => Promise<void> | void; // refresh callback
+  onTaskUpdated?: (task: Task) => void; // Acknowledges a write before older parent reads can arrive
   onSubmit?: (taskData: Partial<Task>) => Promise<void>; // For creating new tasks
   onArchive?: () => Promise<void> | void; // For archiving tasks
   onDependencyCleanup?: (taskId: string, cleanedTaskIds: string[]) => void; // Reports records that lost a reference
@@ -48,7 +51,9 @@ interface Props {
 
 type Mode = "preview" | "edit" | "create";
 
-type TaskUpdatePayload = Omit<Partial<Task>, "dueDate" | "project"> & {
+type TaskUpdatePayload = Omit<Partial<Task>, "dueDate" | "project" | "milestone"> & {
+  expectedRevision?: string;
+  milestone?: string | null;
 	dueDate?: string | null;
   project?: string | null;
   definitionOfDoneAdd?: string[];
@@ -183,6 +188,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   isOpen,
   onClose,
   onSaved,
+  onTaskUpdated,
   onSubmit,
   onArchive,
   onDependencyCleanup,
@@ -208,14 +214,24 @@ export const TaskDetailsModal: React.FC<Props> = ({
   // Promoting a draft replaces it with a new task ID, which the Drafts page does through its own
   // Promote action, so the popup shows the draft status without turning the field into a second one.
   const isOpenDraft = (task?.status ?? "").trim().toLowerCase() === "draft";
-  const demotionIdentity = [isOpen ? "open" : "closed", task?.id, task?.source, task?.branch, isOpenDraft ? "draft" : "task"].join("\0");
-  const demotionIdentityRef = useRef(demotionIdentity);
-  demotionIdentityRef.current = demotionIdentity;
+  const modalIdentity = [isOpen ? "open" : "closed", task?.id, task?.source, task?.branch, isOpenDraft ? "draft" : "task"].join("\0");
+  const modalIdentityRef = useRef(modalIdentity);
+  modalIdentityRef.current = modalIdentity;
   const [mode, setMode] = useState<Mode>(() => isCreateMode ? "create" : isReadOnly ? "preview" : readContentViewMode("task", task?.id));
   const modeRef = useRef(mode);
   const previousTaskId = useRef(task?.id ?? "");
   const previousIsOpen = useRef(isOpen);
   const formBaselineRef = useRef<TaskDetailsFormState | null>(null);
+  const formRevisionRef = useRef(task?.revision);
+  const lastIncomingVersionRef = useRef<string | undefined>(undefined);
+  const editSessionRef = useRef(0);
+  const updateQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const saveInFlightRef = useRef(false);
+  const [newVersionAvailable, setNewVersionAvailable] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [pendingUpdates, setPendingUpdates] = useState({ identity: modalIdentity, count: 0 });
+  const pendingOwner = `${modalIdentity}\0${editSessionRef.current}`;
+  const hasPendingUpdates = pendingUpdates.identity === pendingOwner && pendingUpdates.count > 0;
   const activeDemotionRequest = useRef<{ identity: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [demoting, setDemoting] = useState(false);
@@ -234,7 +250,6 @@ export const TaskDetailsModal: React.FC<Props> = ({
   const [commentAuthor, setCommentAuthor] = useState("");
   const [commentSaving, setCommentSaving] = useState(false);
   const [commentsChanged, setCommentsChanged] = useState(false);
-  const preserveEditModeAfterCommentRefresh = useRef(false);
   const [finalSummary, setFinalSummary] = useState(task?.finalSummary || "");
   const [criteria, setCriteria] = useState<AcceptanceCriterion[]>(task?.acceptanceCriteriaItems || []);
   const defaultDefinitionOfDone = useMemo(
@@ -455,19 +470,72 @@ export const TaskDetailsModal: React.FC<Props> = ({
     [task, availableTasks, availableStatuses],
   );
 
-  // Keep a baseline for dirty-check
-  const baseline = useMemo(() => ({
-    title: task?.title || "",
-    description: task?.description || "",
-    plan: task?.implementationPlan || "",
-    notes: task?.implementationNotes || "",
-    finalSummary: task?.finalSummary || "",
-    dueDate: task?.dueDate || "",
-    criteria: JSON.stringify(task?.acceptanceCriteriaItems || []),
-    definitionOfDone: JSON.stringify(task?.definitionOfDoneItems || (isCreateMode ? defaultDefinitionOfDone : [])),
-  }), [task, defaultDefinitionOfDone, isCreateMode]);
+  const resetForm = useCallback((next: TaskDetailsFormState, revision?: string) => {
+    setTitleValidationRequested(false);
+    setTitle(next.title);
+    setDescription(next.description);
+    setPlan(next.plan);
+    setNotes(next.notes);
+    setDisplayComments(next.displayComments);
+    setCommentSaving(false);
+    setCommentsChanged(false);
+    setFinalSummary(next.finalSummary);
+    setCriteria(next.criteria);
+    setDefinitionOfDone(next.definitionOfDone);
+    setStatus(next.status);
+    setAssignee(next.assignee);
+    setLabels(next.labels);
+    setPriority(next.priority);
+    setTaskType(next.taskType);
+    setProject(next.project);
+    setDependencies(next.dependencies);
+    setReferences(next.references);
+    setModifiedFiles(next.modifiedFiles);
+    setMilestone(next.milestone);
+    setDueDate(next.dueDate);
+    formBaselineRef.current = next;
+    formRevisionRef.current = revision;
+    setNewVersionAvailable(false);
+    setError(null);
+  }, []);
+
+  const persistTaskUpdates = async (updates: TaskUpdatePayload): Promise<Task> => {
+    if (!task) throw new Error("No task is open for editing.");
+    const identity = modalIdentityRef.current;
+    const session = editSessionRef.current;
+    const owner = `${identity}\0${session}`;
+    setPendingUpdates(current => ({ identity: owner, count: current.identity === owner ? current.count + 1 : 1 }));
+    // Read the revision only after earlier writes have acknowledged their version.
+    const result = updateQueueRef.current.then(async () => {
+      if (modalIdentityRef.current !== identity || editSessionRef.current !== session) {
+        throw new Error("The task editing session ended before this change could be saved.");
+      }
+      const updated = await apiClient.updateTask(task.id, { ...updates, expectedRevision: formRevisionRef.current });
+      if (modalIdentityRef.current === identity && editSessionRef.current === session) {
+        formRevisionRef.current = updated.revision;
+        formBaselineRef.current = buildTaskDetailsFormState({
+          task: updated, isCreateMode: false, isDraftMode, availableStatuses,
+          defaultDefinitionOfDone, createModeAssignee,
+        });
+        onTaskUpdated?.(updated);
+      }
+      return updated;
+    });
+    updateQueueRef.current = result.then(() => {}, () => {});
+    try {
+      return await result;
+    } catch (error) {
+      if (modalIdentityRef.current === identity && editSessionRef.current === session && hasConflictCode(error, "TASK_CHANGED")) setNewVersionAvailable(true);
+      throw error;
+    } finally {
+      setPendingUpdates(current => current.identity === owner ? { identity: owner, count: current.count - 1 } : current);
+    }
+  };
+
+  const baseline = formBaselineRef.current;
 
   const isDirty = useMemo(() => {
+    if (!baseline) return false;
     return (
       title !== baseline.title ||
       description !== baseline.description ||
@@ -475,8 +543,8 @@ export const TaskDetailsModal: React.FC<Props> = ({
       notes !== baseline.notes ||
       finalSummary !== baseline.finalSummary ||
       dueDate !== baseline.dueDate ||
-      JSON.stringify(criteria) !== baseline.criteria ||
-      JSON.stringify(definitionOfDone) !== baseline.definitionOfDone
+      JSON.stringify(criteria) !== JSON.stringify(baseline.criteria) ||
+      JSON.stringify(definitionOfDone) !== JSON.stringify(baseline.definitionOfDone)
     );
   }, [title, description, plan, notes, finalSummary, dueDate, criteria, definitionOfDone, baseline]);
 
@@ -487,14 +555,20 @@ export const TaskDetailsModal: React.FC<Props> = ({
   useEffect(
     () => () => {
       activeDemotionRequest.current = null;
+      editSessionRef.current += 1;
     },
     [],
   );
 
   useEffect(() => {
+    editSessionRef.current += 1;
     activeDemotionRequest.current = null;
+    saveInFlightRef.current = false;
+    setSaving(false);
     setDemoting(false);
-  }, [demotionIdentity]);
+    setRefreshing(false);
+    setNewVersionAvailable(false);
+  }, [modalIdentity]);
 
   // Intercept Escape to cancel edit (not close modal) when in edit mode
   useEffect(() => {
@@ -520,7 +594,23 @@ export const TaskDetailsModal: React.FC<Props> = ({
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true } as any);
-  }, [mode, title, description, plan, notes, finalSummary, criteria, definitionOfDone, status, availableStatuses, isReadOnly]);
+  }, [mode, title, description, plan, notes, finalSummary, criteria, definitionOfDone, status, availableStatuses, isReadOnly, newVersionAvailable, refreshing, hasPendingUpdates]);
+
+  useEffect(() => {
+    if (!isOpen || isCreateMode || mode !== "edit" || saving || hasPendingUpdates) return;
+    const previous = formBaselineRef.current;
+    if (!previous) return;
+    const next = buildTaskDetailsFormState({ task, isCreateMode, isDraftMode, availableStatuses,
+      defaultDefinitionOfDone, createModeAssignee });
+    const incoming = task?.revision ?? JSON.stringify(next);
+    if (lastIncomingVersionRef.current === incoming) return;
+    lastIncomingVersionRef.current = incoming;
+    const changed = task?.revision !== undefined && formRevisionRef.current !== undefined
+      ? task.revision !== formRevisionRef.current
+      : !areJsonEqual(previous, next);
+    if (changed) setNewVersionAvailable(true);
+  }, [task, mode, isOpen, isCreateMode, saving, hasPendingUpdates, isDraftMode, availableStatuses,
+    defaultDefinitionOfDone, createModeAssignee]);
 
   // Reset local state when task changes or modal opens
   useEffect(() => {
@@ -543,10 +633,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     const previousFormState = formBaselineRef.current;
     const sameOpenModalRefresh =
       Boolean(previousFormState) && isOpen && previousIsOpen.current && previousTaskId.current === nextTaskId;
-    const shouldPreserveEditMode =
-      !isCreateMode &&
-      sameOpenModalRefresh &&
-      (modeRef.current === "edit" || preserveEditModeAfterCommentRefresh.current);
+    if (!isCreateMode && sameOpenModalRefresh && modeRef.current === "edit") return;
 
     if (sameOpenModalRefresh && previousFormState) {
       setTitle((current) => preserveDirtyRefreshValue(current, previousFormState.title, nextFormState.title));
@@ -600,45 +687,23 @@ export const TaskDetailsModal: React.FC<Props> = ({
         preserveDirtyRefreshValue(current, previousFormState.milestone, nextFormState.milestone),
       );
       setDueDate((current) => preserveDirtyRefreshValue(current, previousFormState.dueDate, nextFormState.dueDate));
-      setMode(shouldPreserveEditMode ? "edit" : isCreateMode ? "create" : modeRef.current);
-      preserveEditModeAfterCommentRefresh.current = false;
+      setMode(isCreateMode ? "create" : modeRef.current);
       previousTaskId.current = nextTaskId;
       previousIsOpen.current = isOpen;
       formBaselineRef.current = nextFormState;
+      formRevisionRef.current = task?.revision;
+      setNewVersionAvailable(false);
       setError(null);
       return;
     }
 
-    setTitleValidationRequested(false);
-    setTitle(nextFormState.title);
-    setDescription(nextFormState.description);
-    setPlan(nextFormState.plan);
-    setNotes(nextFormState.notes);
-    setDisplayComments(nextFormState.displayComments);
+    resetForm(nextFormState, task?.revision);
+    lastIncomingVersionRef.current = task?.revision ?? JSON.stringify(nextFormState);
     setCommentBody("");
     setCommentAuthor("");
-    setCommentSaving(false);
-    setCommentsChanged(false);
-    setFinalSummary(nextFormState.finalSummary);
-    setCriteria(nextFormState.criteria);
-    setDefinitionOfDone(nextFormState.definitionOfDone);
-    setStatus(nextFormState.status);
-    setAssignee(nextFormState.assignee);
-    setLabels(nextFormState.labels);
-    setPriority(nextFormState.priority);
-    setTaskType(nextFormState.taskType);
-    setProject(nextFormState.project);
-    setDependencies(nextFormState.dependencies);
-    setReferences(nextFormState.references);
-    setModifiedFiles(nextFormState.modifiedFiles);
-    setMilestone(nextFormState.milestone);
-    setDueDate(nextFormState.dueDate);
     setMode(isCreateMode ? "create" : isReadOnly ? "preview" : readContentViewMode("task", task?.id));
-    preserveEditModeAfterCommentRefresh.current = false;
     previousTaskId.current = nextTaskId;
     previousIsOpen.current = isOpen;
-    formBaselineRef.current = nextFormState;
-    setError(null);
   }, [task, isOpen, isCreateMode, isDraftMode, availableStatuses, defaultDefinitionOfDone, createModeAssignee]);
 
   const refreshAfterCommentChange = useCallback(() => {
@@ -667,6 +732,8 @@ export const TaskDetailsModal: React.FC<Props> = ({
   const hasUnsavedEdits =
     (mode === "edit" || mode === "create") && (isDirty || hasCommentDraft || hasCreateModeEntries);
 
+  useUnsavedChangesWarning(isOpen && hasUnsavedEdits);
+
   // Links inside the modal (dependency chips, auto-linked task IDs in markdown) leave this
   // task behind, so they ask the same question closing does before the navigation happens.
   const confirmNavigationAwayFromEdits = (event: React.MouseEvent<HTMLElement>) => {
@@ -691,20 +758,25 @@ export const TaskDetailsModal: React.FC<Props> = ({
       if (!confirmDiscard) return;
     }
     setTitleValidationRequested(false);
+    editSessionRef.current += 1;
+    setRefreshing(false);
+    saveInFlightRef.current = false;
+    setSaving(false);
     if (isCreateMode) {
       // In create mode, close the modal on cancel
       onClose();
     } else {
-      setTitle(task?.title || "");
-      setDescription(task?.description || "");
-      setPlan(task?.implementationPlan || "");
-      setNotes(task?.implementationNotes || "");
+      // Props may still precede an acknowledged own write. Cancel discards local edits,
+      // while retaining that saved baseline unless a newer incoming version was reported.
+      const next = newVersionAvailable || !formBaselineRef.current
+        ? buildTaskDetailsFormState({ task, isCreateMode, isDraftMode, availableStatuses,
+          defaultDefinitionOfDone, createModeAssignee })
+        : formBaselineRef.current;
+      resetForm(next, newVersionAvailable ? task?.revision : formRevisionRef.current);
+      lastIncomingVersionRef.current = task?.revision;
       setCommentBody("");
       setCommentAuthor("");
-      setFinalSummary(task?.finalSummary || "");
-      setDueDate(task?.dueDate || "");
-      setCriteria(task?.acceptanceCriteriaItems || []);
-      setDefinitionOfDone(task?.definitionOfDoneItems || []);
+      modeRef.current = "preview";
       setMode(rememberContentViewMode("task", task?.id, "preview"));
       refreshAfterCommentChange();
     }
@@ -743,7 +815,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   };
 
   const buildDefinitionOfDoneEditPayload = (): TaskUpdatePayload => {
-    const original = task?.definitionOfDoneItems ?? [];
+    const original = formBaselineRef.current?.definitionOfDone ?? [];
     const cleanedCurrent = normalizeChecklistItems(definitionOfDone);
     const originalByIndex = new Map(original.map((item) => [item.index, item]));
     const currentByIndex = new Map(cleanedCurrent.map((item) => [item.index, item]));
@@ -804,14 +876,52 @@ export const TaskDetailsModal: React.FC<Props> = ({
     return payload;
   };
 
+  const handleRefreshTask = async () => {
+    if (!task || refreshing) return;
+    const identity = modalIdentityRef.current;
+    const session = editSessionRef.current;
+    const isCurrent = () => modalIdentityRef.current === identity && editSessionRef.current === session;
+    const incomingAtStart = lastIncomingVersionRef.current;
+    setRefreshing(true);
+    setError(null);
+    try {
+      const latest = await apiClient.fetchTask(task.id);
+      if (!isCurrent()) return;
+      const next = buildTaskDetailsFormState({
+        task: latest, isCreateMode: false, isDraftMode, availableStatuses,
+        defaultDefinitionOfDone, createModeAssignee,
+      });
+      const fetchedVersion = latest.revision ?? JSON.stringify(next);
+      if (lastIncomingVersionRef.current !== incomingAtStart && lastIncomingVersionRef.current !== fetchedVersion) {
+        setNewVersionAvailable(true);
+        return;
+      }
+      resetForm(next, latest.revision);
+      setCommentBody("");
+      setCommentAuthor("");
+      modeRef.current = "edit";
+      setMode("edit");
+      if (onSaved) await onSaved();
+    } catch (err) {
+      if (isCurrent()) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (isCurrent()) setRefreshing(false);
+    }
+  };
+
   const handleSave = async () => {
-    if (demoting) return;
+    if (demoting || newVersionAvailable || refreshing || hasPendingUpdates || saveInFlightRef.current) return;
+    const identity = modalIdentityRef.current;
+    const session = editSessionRef.current;
+    const isCurrent = () => modalIdentityRef.current === identity && editSessionRef.current === session;
+    saveInFlightRef.current = true;
     setSaving(true);
     setError(null);
 
     setTitleValidationRequested(true);
     if (!title.trim()) {
       setSaving(false);
+      saveInFlightRef.current = false;
       return;
     }
 
@@ -854,12 +964,23 @@ export const TaskDetailsModal: React.FC<Props> = ({
       } else if (task) {
         Object.assign(taskData, buildDefinitionOfDoneEditPayload());
         // Update existing task
-        await apiClient.updateTask(task.id, taskData);
+        const updated = await persistTaskUpdates(taskData);
+        if (!isCurrent()) return;
+        resetForm(buildTaskDetailsFormState({
+          task: updated, isCreateMode: false, isDraftMode, availableStatuses,
+          defaultDefinitionOfDone, createModeAssignee,
+        }), updated.revision);
+        modeRef.current = "preview";
         setMode(rememberContentViewMode("task", task?.id, "preview"));
         if (onSaved) await onSaved();
         setCommentsChanged(false);
       }
     } catch (err) {
+      if (!isCurrent()) return;
+      if (hasConflictCode(err, "TASK_CHANGED")) {
+        setNewVersionAvailable(true);
+        return;
+      }
       // Extract and display the error message from API response
       let errorMessage = 'Failed to save task';
 
@@ -873,7 +994,10 @@ export const TaskDetailsModal: React.FC<Props> = ({
 
       setError(errorMessage);
     } finally {
-      setSaving(false);
+      if (isCurrent()) {
+        saveInFlightRef.current = false;
+        setSaving(false);
+      }
     }
   };
 
@@ -885,7 +1009,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     const next = (criteria || []).map((c) => (c.index === index ? { ...c, checked } : c));
     setCriteria(next);
     try {
-      await apiClient.updateTask(task.id, { acceptanceCriteriaItems: next });
+      await persistTaskUpdates({ acceptanceCriteriaItems: next });
       if (onSaved) await onSaved();
     } catch (err) {
       // rollback
@@ -904,7 +1028,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       const updates: TaskUpdatePayload = checked
         ? { definitionOfDoneCheck: [index] }
         : { definitionOfDoneUncheck: [index] };
-      await apiClient.updateTask(task.id, updates);
+      await persistTaskUpdates(updates);
       if (onSaved) await onSaved();
     } catch (err) {
       setDefinitionOfDone(definitionOfDone);
@@ -934,7 +1058,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     // Only update server if editing existing task
     if (task) {
       try {
-        await apiClient.updateTask(task.id, updates);
+        await persistTaskUpdates(updates);
         if (onSaved) await onSaved();
       } catch (err) {
         console.error("Failed to update task metadata", err);
@@ -962,7 +1086,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     setTaskType(nextType);
 
     try {
-      const updatedTask = await apiClient.updateTask(task.id, { type: nextType });
+      const updatedTask = await persistTaskUpdates({ type: nextType });
       if (typeUpdateRequestRef.current !== requestId) return;
       setTaskType(updatedTask.type ?? "");
       if (onSaved) {
@@ -1000,9 +1124,8 @@ export const TaskDetailsModal: React.FC<Props> = ({
     }
     setCommentSaving(true);
     setError(null);
-    preserveEditModeAfterCommentRefresh.current = true;
     try {
-      const updatedTask = await apiClient.updateTask(task.id, {
+      const updatedTask = await persistTaskUpdates({
         commentsAppend: [body],
         ...(author.length > 0 && { commentAuthor: author }),
       });
@@ -1011,7 +1134,6 @@ export const TaskDetailsModal: React.FC<Props> = ({
       setCommentBody("");
       setCommentAuthor("");
     } catch (err) {
-      preserveEditModeAfterCommentRefresh.current = false;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setCommentSaving(false);
@@ -1024,10 +1146,10 @@ export const TaskDetailsModal: React.FC<Props> = ({
 		if (!task || !canDemote || activeDemotionRequest.current !== null) return;
 		if (!window.confirm(t("Demote \"{0}\" to draft? It will be moved to the drafts folder.", { "0": task.title }))) return;
 
-		const request = { identity: demotionIdentity };
+		const request = { identity: modalIdentity };
 		activeDemotionRequest.current = request;
 		const isCurrentRequest = () =>
-			activeDemotionRequest.current === request && demotionIdentityRef.current === request.identity;
+			activeDemotionRequest.current === request && modalIdentityRef.current === request.identity;
 		const finishWithRefreshWarning = async (message: string) => {
 			window.dispatchEvent(new window.Event("drafts-updated"));
 			try {
@@ -1123,14 +1245,18 @@ export const TaskDetailsModal: React.FC<Props> = ({
 		}
 		if (demoting) return;
         // When in edit mode, confirm closing if dirty
-        if (mode === "edit" && isDirty) {
+        if (hasUnsavedEdits) {
           if (!window.confirm(t("Discard unsaved changes and close?"))) return;
         }
+        editSessionRef.current += 1;
         refreshAfterCommentChange();
         onClose();
       }}
       title={isCreateMode ? (isDraftMode ? t("Create New Draft") : t("Create New Task")) : `${displayId} — ${task.title}`}
       maxWidthClass="max-w-[1440px] task-content-modal"
+      headerNotice={newVersionAvailable && (
+        <NewerVersionNotice kind="task" refreshing={refreshing} onRefresh={handleRefreshTask} />
+      )}
       disableEscapeClose={mode === "edit" || mode === "create" || demoting}
       disableCloseButton={mode === "edit" || demoting}
       actions={
@@ -1176,7 +1302,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
 	              )}
 	              <button
 		                onClick={() => void handleSave()}
-		                disabled={saving || demoting}
+		                disabled={saving || demoting || newVersionAvailable || refreshing || hasPendingUpdates}
 		                className="inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium text-white bg-blue-600 dark:bg-blue-700 hover:bg-blue-700 dark:hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200 disabled:opacity-50"
 		                title={t("Save")}
 		              >
@@ -1749,7 +1875,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
                 }}
                 onBlur={() => {
                   setTitleValidationRequested(true);
-                  if (title.trim() && title !== task.title) {
+                  if (mode === "preview" && title.trim() && title !== task.title && !newVersionAvailable) {
                     void handleInlineMetaUpdate({ title: title.trim() });
                   }
                 }}

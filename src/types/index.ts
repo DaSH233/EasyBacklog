@@ -79,6 +79,8 @@ export interface Task {
 	branch?: string;
 	ordinal?: number;
 	filePath?: string;
+	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
+	revision?: string;
 	// Metadata fields
 	lastModified?: Date;
 	source?: "local" | "remote" | "archived" | "local-branch";
@@ -148,6 +150,7 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	expectedRevision?: string;
 	title?: string;
 	dueDate?: string | null;
 	description?: string;
@@ -223,6 +226,7 @@ export const DECISION_STATUSES = ["proposed", "accepted", "rejected", "supersede
 export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 
 export interface Document {
+	revision?: string;
 	id: string;
 	title: string;
 	type: DocumentType;
@@ -252,6 +256,7 @@ export type DocumentCreateInput = {
 };
 
 export type DocumentUpdateInput = {
+	expectedRevision?: string;
 	id: string;
 	content?: string;
 	title?: string;

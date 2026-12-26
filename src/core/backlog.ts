@@ -68,6 +68,7 @@ import {
 	noProjectsConfiguredMessage,
 	resolveProjectValue,
 } from "../utils/project-config.ts";
+import { assertRecordRevision } from "../utils/record-revision.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import {
 	getCanonicalStatus as resolveCanonicalStatus,
@@ -1443,13 +1444,18 @@ export class Core {
 	}
 
 	private async loadWorkingCopyTask(taskId: string, forMutation: boolean, activeTasks?: Task[]): Promise<Task | null> {
-		const index = await this.buildWorkingCopyTaskIndex(activeTasks);
-		const resolution = forMutation ? index.resolveForMutation(taskId) : index.resolveForRead(taskId);
+		const resolve = (index: TaskIdentityIndex) =>
+			forMutation ? index.resolveForMutation(taskId) : index.resolveForRead(taskId);
+		let resolution = resolve(await this.buildWorkingCopyTaskIndex(activeTasks));
+		if (resolution.status === "not-found") {
+			// A list may skip a file mid-write. The explicit lookup reports parse errors and can
+			// see a completed write. Recheck the index so duplicate and archived IDs still fail closed.
+			const recovered = await this.fs.loadTask(taskId);
+			if (recovered && taskIdsEqual(recovered.id, taskId)) resolution = resolve(await this.buildWorkingCopyTaskIndex());
+		}
 		if (resolution.status === "ambiguous") throw new AmbiguousTaskIdError(taskId, resolution.candidates);
 		if (resolution.status === "archived") throw new TaskArchivedError(resolution.taskId);
 		if (resolution.status === "found") return { ...resolution.task };
-		// Lists skip damaged files; an explicit lookup must still report why its task cannot load.
-		await this.fs.loadTask(taskId);
 		return null;
 	}
 
@@ -2306,6 +2312,7 @@ export class Core {
 		input: TaskUpdateInput,
 		statusResolver: (status: string) => Promise<string>,
 	): Promise<{ task: Task; mutated: boolean }> {
+		assertRecordRevision("Task", task, input.expectedRevision);
 		assertSectionInputsSafe(input);
 		if (
 			input.acceptanceCriteria !== undefined ||
@@ -4380,42 +4387,45 @@ export class Core {
 	 * through this method, so they refuse with that one message.
 	 */
 	async updateDocumentFromInput(input: DocumentUpdateInput, autoCommit?: boolean): Promise<Document> {
-		const existingDoc = await this.getDocument(input.id);
-		if (!existingDoc) {
-			throw new Error(documentNotFoundMessage(input.id));
-		}
-		if (existingDoc.archived) {
-			throw new DocumentArchivedError(existingDoc.id);
-		}
+		return await this.fs.withDocumentLock(input.id, async () => {
+			const existingDoc = await this.getDocument(input.id);
+			if (!existingDoc) {
+				throw new Error(documentNotFoundMessage(input.id));
+			}
+			if (existingDoc.archived) {
+				throw new DocumentArchivedError(existingDoc.id);
+			}
 
-		const normalizedTitle = input.title?.trim();
-		if (input.title !== undefined && !normalizedTitle) {
-			throw new Error("Document title cannot be empty.");
-		}
+			assertRecordRevision("Document", existingDoc, input.expectedRevision);
+			const normalizedTitle = input.title?.trim();
+			if (input.title !== undefined && !normalizedTitle) {
+				throw new Error("Document title cannot be empty.");
+			}
 
-		const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
-		const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
-		const decisionStatus = documentDecisionStatus(
-			type,
-			input.decisionStatus === undefined && type === "decision" ? existingDoc.decisionStatus : input.decisionStatus,
-		);
-		const subPath =
-			input.path === undefined
-				? getDocumentSubPathFromRelativePath(existingDoc.path)
-				: normalizeDocumentSubPath(input.path);
-		const updatedDoc: Document = {
-			...existingDoc,
-			id: normalizeDocumentId(existingDoc.id),
-			title: normalizedTitle ?? existingDoc.title,
-			type,
-			decisionStatus,
-			rawContent: input.content ?? existingDoc.rawContent,
-			updatedDate: formatUtcTimestamp(),
-			tags: tags && tags.length > 0 ? tags : undefined,
-		};
+			const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
+			const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
+			const decisionStatus = documentDecisionStatus(
+				type,
+				input.decisionStatus === undefined && type === "decision" ? existingDoc.decisionStatus : input.decisionStatus,
+			);
+			const subPath =
+				input.path === undefined
+					? getDocumentSubPathFromRelativePath(existingDoc.path)
+					: normalizeDocumentSubPath(input.path);
+			const updatedDoc: Document = {
+				...existingDoc,
+				id: normalizeDocumentId(existingDoc.id),
+				title: normalizedTitle ?? existingDoc.title,
+				type,
+				decisionStatus,
+				rawContent: input.content ?? existingDoc.rawContent,
+				updatedDate: formatUtcTimestamp(),
+				tags: tags && tags.length > 0 ? tags : undefined,
+			};
 
-		await this.createDocument(updatedDoc, autoCommit, subPath);
-		return (await this.getDocument(existingDoc.id)) ?? updatedDoc;
+			await this.createDocument(updatedDoc, autoCommit, subPath);
+			return (await this.getDocument(existingDoc.id)) ?? updatedDoc;
+		});
 	}
 
 	/**
@@ -4446,51 +4456,51 @@ export class Core {
 	 * Returns null when no document claims the ID. An ID that several files claim throws
 	 * `AmbiguousIdError`. Every refusal is a `RecordRefusedError` with nothing moved: the record is
 	 * already where the move would take it, or a file is already at the destination path.
-	 *
-	 * Documents have no update lock yet, so this takes none.
 	 */
 	private async moveDocument(
 		id: string,
 		direction: "archive" | "restore",
 		autoCommit?: boolean,
 	): Promise<DocumentChangeResult | null> {
-		const record = await this.loadDocumentForChange(id, direction);
-		if (!record) return null;
-		// Everything that only reads comes before the move: a config or a task file that cannot be
-		// read then stops the command while the record is still where it was.
-		const commitMove = await this.shouldAutoCommit(autoCommit);
-		const listedAsDocumentationBy = await this.listRecordsDocumenting([this.fs.documentProjectPath(record)]);
+		return await this.fs.withDocumentLock(id, async () => {
+			const record = await this.loadDocumentForChange(id, direction);
+			if (!record) return null;
+			// Everything that only reads comes before the move: a config or a task file that cannot be
+			// read then stops the command while the record is still where it was.
+			const commitMove = await this.shouldAutoCommit(autoCommit);
+			const listedAsDocumentationBy = await this.listRecordsDocumenting([this.fs.documentProjectPath(record)]);
 
-		const movedRecord = direction === "archive" ? { ...record, archived: true } : withoutArchivedFlag(record);
-		const fromPath = this.fs.documentFilePath(record);
-		const toPath = this.fs.documentFilePath(movedRecord);
-		await this.moveRecordFile(
-			fromPath,
-			toPath,
-			() => new DocumentFileExistsError(record.id, direction, this.fs.documentProjectPath(movedRecord)),
-		);
-		// Lists and search read the content store, which holds the records of each folder. Without
-		// this, a long-running server would show the old state until its file watcher noticed.
-		if (direction === "archive") {
-			if (record.path) this.contentStore?.removeDocument(record.path);
-		} else {
-			this.contentStore?.addDocument(movedRecord);
-		}
-
-		if (commitMove) {
-			// The file is moved from here on. A commit that fails says so, so that nobody runs the
-			// move a second time.
-			try {
-				const repoRoot = await this.git.stageFileMove(fromPath, toPath);
-				await this.git.commitFiles(documentCommitSubject(direction, record.id), [fromPath, toPath], repoRoot);
-			} catch (error) {
-				const failure = documentNotCommittedError(direction, record.id, error);
-				// The browser archives documents, as it archives tasks. The tag tells it the
-				// record moved, so the page treats it as archived instead of offering the archive again.
-				throw direction === "archive" ? markRecordAlreadyMoved(failure, "archiveState") : failure;
+			const movedRecord = direction === "archive" ? { ...record, archived: true } : withoutArchivedFlag(record);
+			const fromPath = this.fs.documentFilePath(record);
+			const toPath = this.fs.documentFilePath(movedRecord);
+			await this.moveRecordFile(
+				fromPath,
+				toPath,
+				() => new DocumentFileExistsError(record.id, direction, this.fs.documentProjectPath(movedRecord)),
+			);
+			// Lists and search read the content store, which holds the records of each folder. Without
+			// this, a long-running server would show the old state until its file watcher noticed.
+			if (direction === "archive") {
+				if (record.path) this.contentStore?.removeDocument(record.path);
+			} else {
+				this.contentStore?.addDocument(movedRecord);
 			}
-		}
-		return { id: record.id, listedAsDocumentationBy };
+
+			if (commitMove) {
+				// The file is moved from here on. A commit that fails says so, so that nobody runs the
+				// move a second time.
+				try {
+					const repoRoot = await this.git.stageFileMove(fromPath, toPath);
+					await this.git.commitFiles(documentCommitSubject(direction, record.id), [fromPath, toPath], repoRoot);
+				} catch (error) {
+					const failure = documentNotCommittedError(direction, record.id, error);
+					// The browser archives documents, as it archives tasks. The tag tells it the
+					// record moved, so the page treats it as archived instead of offering the archive again.
+					throw direction === "archive" ? markRecordAlreadyMoved(failure, "archiveState") : failure;
+				}
+			}
+			return { id: record.id, listedAsDocumentationBy };
+		});
 	}
 
 	/**
@@ -4503,34 +4513,34 @@ export class Core {
 	 * Returns null when no document claims the ID. An ID that several files claim throws
 	 * `AmbiguousIdError`. A record that is not archived is refused with
 	 * `DocumentNotArchivedError` and nothing is removed.
-	 *
-	 * Documents have no update lock yet, so this takes none.
 	 */
 	async deleteDocument(id: string, autoCommit?: boolean): Promise<DocumentChangeResult | null> {
-		const record = await this.loadDocumentForChange(id, "delete");
-		if (!record) return null;
-		// Everything that only reads comes before the removal, as for a move.
-		const commitRemoval = await this.shouldAutoCommit(autoCommit);
-		const activeRecord = withoutArchivedFlag(record);
-		const activePath = this.fs.documentFilePath(activeRecord);
-		const listedAsDocumentationBy = await this.listRecordsDocumenting([
-			this.fs.documentProjectPath(record),
-			this.fs.documentProjectPath(activeRecord),
-		]);
+		return await this.fs.withDocumentLock(id, async () => {
+			const record = await this.loadDocumentForChange(id, "delete");
+			if (!record) return null;
+			// Everything that only reads comes before the removal, as for a move.
+			const commitRemoval = await this.shouldAutoCommit(autoCommit);
+			const activeRecord = withoutArchivedFlag(record);
+			const activePath = this.fs.documentFilePath(activeRecord);
+			const listedAsDocumentationBy = await this.listRecordsDocumenting([
+				this.fs.documentProjectPath(record),
+				this.fs.documentProjectPath(activeRecord),
+			]);
 
-		const removedPath = await this.fs.removeArchivedDocumentFile(record);
+			const removedPath = await this.fs.removeArchivedDocumentFile(record);
 
-		if (commitRemoval) {
-			// An archive made without a commit can leave the active-path deletion pending.
-			const changedPaths = [removedPath, activePath];
-			try {
-				for (const path of changedPaths) await this.stageChangedPath(path);
-				await this.git.commitFiles(documentCommitSubject("delete", record.id), changedPaths);
-			} catch (error) {
-				throw documentNotCommittedError("delete", record.id, error);
+			if (commitRemoval) {
+				// An archive made without a commit can leave the active-path deletion pending.
+				const changedPaths = [removedPath, activePath];
+				try {
+					for (const path of changedPaths) await this.stageChangedPath(path);
+					await this.git.commitFiles(documentCommitSubject("delete", record.id), changedPaths);
+				} catch (error) {
+					throw documentNotCommittedError("delete", record.id, error);
+				}
 			}
-		}
-		return { id: record.id, listedAsDocumentationBy };
+			return { id: record.id, listedAsDocumentationBy };
+		});
 	}
 
 	/**

@@ -60,10 +60,8 @@ const Settings: React.FC = () => {
 		}
 	};
 
-	const normalizeDefinitionOfDone = (items: string[] | undefined): string[] | undefined => {
-		const normalized = (items ?? []).map((item) => item.trim()).filter((item) => item.length > 0);
-		return normalized.length > 0 ? normalized : undefined;
-	};
+	const normalizeDefinitionOfDone = (items: string[] | undefined): string[] =>
+		(items ?? []).map((item) => item.trim()).filter(Boolean);
 
 	const validateConfig = (): boolean => {
 		const errors: Record<string, string> = {};
@@ -80,7 +78,6 @@ const Settings: React.FC = () => {
 			errors.defaultPort = 'Port must be between 1 and 65535';
 		}
 
-
 		setValidationErrors(errors);
 		return Object.keys(errors).length === 0;
 	};
@@ -90,13 +87,12 @@ const Settings: React.FC = () => {
 
 		try {
 			setSaving(true);
-			const normalizedConfig = {
+			const saved = await apiClient.updateConfig({
 				...config,
 				definitionOfDone: normalizeDefinitionOfDone(config.definitionOfDone),
-			};
-			await apiClient.updateConfig(normalizedConfig);
-			setConfig(normalizedConfig);
-			setOriginalConfig(normalizedConfig);
+			});
+			setConfig(saved);
+			setOriginalConfig(saved);
 			setShowSuccess(true);
 			setTimeout(() => setShowSuccess(false), 3000);
 			setError(null);
@@ -265,19 +261,6 @@ const Settings: React.FC = () => {
 								</select>
 								<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{t("Default status for new tasks")}</p>
 							</div>
-
-							<div>
-								<label htmlFor="defaultEditor" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{t("Default Editor")}</label>
-								<input
-									id="defaultEditor"
-									type="text"
-									value={config.defaultEditor}
-									onChange={(e) => handleInputChange('defaultEditor', e.target.value)}
-									className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200"
-									placeholder="e.g., vim, nano, code"
-								/>
-								<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{t("Editor command to use for editing tasks (overrides EDITOR environment variable)")}</p>
-							</div>
 						</div>
 					</div>
 
@@ -401,7 +384,7 @@ const Settings: React.FC = () => {
 								<label htmlFor="taskResolutionStrategy" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{t("Task Resolution Strategy")}</label>
 								<select
 									id="taskResolutionStrategy"
-									value={config.taskResolutionStrategy}
+									value={config.taskResolutionStrategy ?? 'most_progressed'}
 									onChange={(e) => handleInputChange('taskResolutionStrategy', e.target.value as 'most_recent' | 'most_progressed')}
 									className="w-full h-10 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200"
 								>

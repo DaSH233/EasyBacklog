@@ -10,6 +10,7 @@ interface ModalProps {
 	disableEscapeClose?: boolean; // when true, Escape and backdrop click won't close (child can handle it)
 	disableCloseButton?: boolean;
 	actions?: React.ReactNode; // optional actions rendered in header before close
+	headerNotice?: React.ReactNode;
 	initialFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
@@ -22,6 +23,7 @@ const Modal: React.FC<ModalProps> = ({
 	disableEscapeClose,
 	disableCloseButton = disableEscapeClose,
 	actions,
+	headerNotice,
 	initialFocusRef,
 }) => {
   const { t } = useTranslation();
@@ -141,6 +143,7 @@ const Modal: React.FC<ModalProps> = ({
 							×
 						</button>
 					</div>
+					{headerNotice && <div className="w-full">{headerNotice}</div>}
 				</div>
 				<div className="min-w-0 px-3 sm:px-6 pt-4 pb-6">{children}</div>
 			</div>

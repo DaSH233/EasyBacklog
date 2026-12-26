@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, type NavigateFunction, Route, Routes, useNavigate } from "react-router-dom";
+import { createMemoryRouter, type NavigateFunction, Route, RouterProvider, Routes, useNavigate } from "react-router-dom";
 import type { Document } from "../types/index.ts";
 import DocumentationDetail from "../web/components/DocumentationDetail.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -170,7 +170,7 @@ async function open(
 	await act(async () => {
 		activeRoot?.render(
 			<ThemeProvider>
-				<MemoryRouter initialEntries={[options.path ?? page.detailPath]}>
+				<RouterProvider router={createMemoryRouter([{ path: "*", element: <>
 					<NavigateHandle
 						onNavigate={(navigate) => {
 							session.navigate = navigate;
@@ -181,7 +181,7 @@ async function open(
 						{!options.pattern && <Route path={page.newPattern} element={page.render(onRefreshData, options.cached)} />}
 						<Route path={page.listPath} element={<div data-testid="list-page">List</div>} />
 					</Routes>
-				</MemoryRouter>
+				</> }], { initialEntries: [options.path ?? page.detailPath] })} />
 			</ThemeProvider>,
 		);
 	});

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -248,6 +248,17 @@ describe("atomic task editing", () => {
 			.nothrow();
 		expect(retried.exitCode).toBe(0);
 		expect(await finalLabels()).toEqual(["retried"]);
+	});
+
+	it("rechecks a task missed by a list read during a concurrent write", async () => {
+		await createContendedTask();
+		const list = spyOn(setup.fs, "listTasks").mockResolvedValueOnce([]);
+		try {
+			const task = await setup.loadTaskById(CONTENDED_ID, { includeCrossBranch: false });
+			expect(task?.id).toBe(CONTENDED_ID);
+		} finally {
+			list.mockRestore();
+		}
 	});
 
 	it("survives parallel CLI processes editing the same task", async () => {

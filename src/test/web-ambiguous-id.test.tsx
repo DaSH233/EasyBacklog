@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { createMemoryRouter, Route, RouterProvider, Routes, useNavigate } from "react-router-dom";
 import type { Document as BacklogDocument } from "../types/index.ts";
 import DocumentationDetail from "../web/components/DocumentationDetail.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -44,11 +44,11 @@ async function renderRoute(path: string, pattern: string, element: React.ReactEl
 	await act(async () => {
 		activeRoot?.render(
 			<ThemeProvider>
-				<MemoryRouter initialEntries={[path]}>
+				<RouterProvider router={createMemoryRouter([{ path: "*", element: <>
 					<Routes>
 						<Route path={pattern} element={element} />
 					</Routes>
-				</MemoryRouter>
+				</> }], { initialEntries: [path] })} />
 			</ThemeProvider>,
 		);
 		await Promise.resolve();
@@ -80,12 +80,12 @@ async function renderReusableRoute(
 	await act(async () => {
 		activeRoot?.render(
 			<ThemeProvider>
-				<MemoryRouter initialEntries={[path]}>
+				<RouterProvider router={createMemoryRouter([{ path: "*", element: <>
 					<NavigateButton to={createPath} />
 					<Routes>
 						<Route path={pattern} element={element} />
 					</Routes>
-				</MemoryRouter>
+				</> }], { initialEntries: [path] })} />
 			</ThemeProvider>,
 		);
 		await Promise.resolve();

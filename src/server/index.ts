@@ -41,6 +41,7 @@ import {
 	noProjectsConfiguredMessage,
 	resolveProjectValues,
 } from "../utils/project-config.ts";
+import { RecordChangedError } from "../utils/record-revision.ts";
 import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../utils/status.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
@@ -230,6 +231,20 @@ export function markHtmlBundleNoStore(bundle: Bun.HTMLBundle): Bun.HTMLBundle {
 const spaIndexHtml = markHtmlBundleNoStore(indexHtml);
 const BUNDLE_ASSET_DIR_ENV = "BACKLOG_BUNDLE_ASSET_DIR";
 const BROWSER_HOST = "127.0.0.1";
+
+// The browser listens only on loopback. Validate the authority before routing API calls or upgrading sockets.
+function rejectUntrustedBrowserRequest(req: Request, port: number): Response | undefined {
+	const host = req.headers.get("host")?.toLowerCase();
+	const origin = req.headers.get("origin");
+	const suffix = port === 80 ? "" : `:${port}`;
+	if (
+		(host !== `${BROWSER_HOST}${suffix}` && host !== `localhost${suffix}` && host !== `[::1]${suffix}`) ||
+		(origin !== null && origin !== `http://${host}`)
+	) {
+		return new Response("Forbidden", { status: 403 });
+	}
+}
+
 const MIN_PORT = 1;
 const MAX_PORT = 65535;
 
@@ -568,6 +583,8 @@ export class BacklogServer {
 					},
 				},
 				fetch: async (req: Request, server: Server<unknown>) => {
+					const rejected = rejectUntrustedBrowserRequest(req, server.port ?? finalPort);
+					if (rejected) return rejected;
 					const res = await this.handleRequest(req, server);
 
 					// Disable caching for GET/HEAD so browser always fetches latest content
@@ -595,6 +612,14 @@ export class BacklogServer {
 				},
 				/* biome-ignore format: keep cast on single line below for type narrowing */
 			};
+			// Native Bun routes bypass the fallback fetch handler.
+			for (const methods of Object.values(serveOptions.routes)) {
+				if (methods === spaIndexHtml) continue;
+				const route = methods as Record<string, (req: Request) => Response | Promise<Response>>;
+				for (const [method, handler] of Object.entries(route)) {
+					route[method] = (req) => rejectUntrustedBrowserRequest(req, this.server?.port ?? finalPort) ?? handler(req);
+				}
+			}
 			const bundleAssetDirectory = process.env[BUNDLE_ASSET_DIR_ENV]?.trim();
 			if (bundleAssetDirectory) {
 				this.runtimeWorkingDirectory = process.cwd();
@@ -1147,7 +1172,7 @@ export class BacklogServer {
 			return opened
 				? Response.json({ success: true })
 				: Response.json(
-						{ error: "Could not open the editor. Configure a desktop editor in Settings." },
+						{ error: "Could not open the editor. Set defaultEditor with backlog config set defaultEditor <command>." },
 						{ status: 503 },
 					);
 		} catch {
@@ -1157,10 +1182,19 @@ export class BacklogServer {
 
 	private async handleUpdateTask(req: Request, taskId: string): Promise<Response> {
 		const updates = await req.json();
-		const dueDate = parseDueDatePayload(updates?.dueDate, true);
+		if (!updates || typeof updates !== "object" || Array.isArray(updates)) {
+			return Response.json({ error: "Invalid task update" }, { status: 400 });
+		}
+		const dueDate = parseDueDatePayload(updates.dueDate, true);
 		if (!dueDate.ok) return Response.json({ error: dueDate.error }, { status: 400 });
 
 		const updateInput: TaskUpdateInput = {};
+		if ("expectedRevision" in updates) {
+			if (typeof updates.expectedRevision !== "string" || !updates.expectedRevision) {
+				return Response.json({ error: "expectedRevision must be a non-empty string." }, { status: 400 });
+			}
+			updateInput.expectedRevision = updates.expectedRevision;
+		}
 		for (const [field, inputField] of [
 			["definitionOfDoneRemove", "removeDefinitionOfDone"],
 			["definitionOfDoneCheck", "checkDefinitionOfDone"],
@@ -1280,6 +1314,9 @@ export class BacklogServer {
 				: await this.core.updateTaskFromInput(taskId, updateInput);
 			return Response.json(updatedTask);
 		} catch (error) {
+			if (error instanceof RecordChangedError) {
+				return Response.json({ error: error.message, code: "TASK_CHANGED" }, { status: 409 });
+			}
 			const message = formatErrorForWeb(error instanceof Error ? error.message : "Failed to update task");
 			// Editing a task into the Draft status demotes it, so the same "already moved" report the
 			// demote endpoint makes applies here: refresh, and do not invite a retry.
@@ -1312,6 +1349,8 @@ export class BacklogServer {
 			this.broadcastDataUpdated();
 			return Response.json({ success: true });
 		} catch (error) {
+			if (isTaskLockError(error))
+				return Response.json({ error: error.message, code: "DOCUMENT_BUSY" }, { status: 409 });
 			if (isAmbiguousIdError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
 			}
@@ -1509,6 +1548,7 @@ export class BacklogServer {
 				title: doc.title,
 				type: doc.type,
 				decisionStatus: doc.decisionStatus,
+				revision: doc.revision,
 				path: doc.path,
 				createdDate: doc.createdDate,
 				updatedDate: doc.updatedDate,
@@ -1560,6 +1600,8 @@ export class BacklogServer {
 			});
 			return Response.json({ success: true, ...document }, { status: 201 });
 		} catch (error) {
+			if (isTaskLockError(error))
+				return Response.json({ error: error.message, code: "DOCUMENT_BUSY" }, { status: 409 });
 			if (error instanceof SyntaxError) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
 			}
@@ -1593,8 +1635,15 @@ export class BacklogServer {
 				}
 			}
 
+			if (
+				body.expectedRevision !== undefined &&
+				(typeof body.expectedRevision !== "string" || !body.expectedRevision)
+			) {
+				return Response.json({ error: "expectedRevision must be a non-empty string." }, { status: 400 });
+			}
 			const document = await this.core.updateDocumentFromInput({
 				id: docId,
+				expectedRevision: body.expectedRevision,
 				content,
 				decisionStatus: body?.decisionStatus,
 				...(normalizedTitle && { title: normalizedTitle }),
@@ -1604,6 +1653,10 @@ export class BacklogServer {
 			});
 			return Response.json({ success: true, ...document });
 		} catch (error) {
+			if (isTaskLockError(error))
+				return Response.json({ error: error.message, code: "DOCUMENT_BUSY" }, { status: 409 });
+			if (error instanceof RecordChangedError)
+				return Response.json({ error: error.message, code: "DOCUMENT_CHANGED" }, { status: 409 });
 			if (error instanceof SyntaxError) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
 			}
@@ -1642,15 +1695,71 @@ export class BacklogServer {
 
 	private async handleUpdateConfig(req: Request): Promise<Response> {
 		try {
-			const updatedConfig = await req.json();
-
-			// Validate configuration
-			if (!updatedConfig.projectName?.trim()) {
-				return Response.json({ error: "Project name is required" }, { status: 400 });
+			const input = await req.json();
+			if (!input || typeof input !== "object" || Array.isArray(input)) {
+				return Response.json({ error: "Invalid configuration" }, { status: 400 });
 			}
-
-			if (updatedConfig.defaultPort && (updatedConfig.defaultPort < 1 || updatedConfig.defaultPort > 65535)) {
-				return Response.json({ error: "Port must be between 1 and 65535" }, { status: 400 });
+			this.core.filesystem.invalidateConfigCache();
+			const currentConfig = await this.core.filesystem.loadConfig();
+			if (!currentConfig) return Response.json({ error: "Configuration not found" }, { status: 404 });
+			const updatedConfig = { ...currentConfig };
+			// The only settings a browser may change. Every other field in the request is ignored and
+			// keeps its saved value, so this endpoint can never set a setting that runs a command, such
+			// as onStatusChange or defaultEditor. A new Settings field is saved once it is added here
+			// with its check below.
+			const editableFields = [
+				"projectName",
+				"dateFormat",
+				"taskResolutionStrategy",
+				"automaticTaskManagement",
+				"autoCommit",
+				"remoteOperations",
+				"defaultStatus",
+				"definitionOfDone",
+				"defaultPort",
+				"autoOpenBrowser",
+				"hideEmptyColumns",
+				"maxColumnWidth",
+				"zeroPaddedIds",
+			] as const;
+			for (const field of editableFields) {
+				if (Object.hasOwn(input, field)) {
+					const value = input[field];
+					let valid = false;
+					switch (field) {
+						case "projectName":
+							valid = typeof value === "string" && !!value.trim() && !/[\r\n\u2028\u2029]/.test(value);
+							break;
+						case "dateFormat":
+						case "defaultStatus":
+							valid = typeof value === "string" && !/[\r\n\u2028\u2029]/.test(value);
+							break;
+						case "definitionOfDone":
+							valid = Array.isArray(value) && value.every((item) => typeof item === "string");
+							break;
+						case "defaultPort":
+							valid = Number.isInteger(value) && value >= 1 && value <= 65535;
+							break;
+						case "maxColumnWidth":
+							valid = Number.isInteger(value) && value > 0;
+							break;
+						case "zeroPaddedIds":
+							valid = Number.isInteger(value) && value >= 0;
+							break;
+						case "taskResolutionStrategy":
+							valid = value === "most_recent" || value === "most_progressed";
+							break;
+						case "automaticTaskManagement":
+						case "autoCommit":
+						case "remoteOperations":
+						case "autoOpenBrowser":
+						case "hideEmptyColumns":
+							valid = typeof value === "boolean";
+							break;
+					}
+					if (!valid) return Response.json({ error: `Invalid ${field}` }, { status: 400 });
+					(updatedConfig as unknown as Record<string, unknown>)[field] = value;
+				}
 			}
 
 			// Save configuration
@@ -1663,6 +1772,7 @@ export class BacklogServer {
 
 			return Response.json(updatedConfig);
 		} catch (error) {
+			if (error instanceof SyntaxError) return Response.json({ error: "Invalid configuration" }, { status: 400 });
 			console.error("Error updating config:", error);
 			return Response.json({ error: "Failed to update configuration" }, { status: 500 });
 		}

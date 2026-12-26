@@ -73,6 +73,7 @@ export interface TaskVacancyResponse {
 }
 
 export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "project"> & {
+	expectedRevision?: string;
 	milestone?: string | null;
 	dueDate?: string | null;
 	project?: string | null;
@@ -128,7 +129,18 @@ async function toApiError(response: Response, fallbackMessage: string): Promise<
 	return new ApiError(message, response.status, response.statusText, data);
 }
 
-/** The document endpoints answer 409 only when an ID matches more than one file. */
+export function hasConflictCode(error: unknown, code: "TASK_CHANGED" | "DOCUMENT_CHANGED"): boolean {
+	return (
+		error instanceof ApiError &&
+		error.status === 409 &&
+		typeof error.data === "object" &&
+		error.data !== null &&
+		"code" in error.data &&
+		error.data.code === code
+	);
+}
+
+/** A document read returns 409 when an ID matches more than one file. */
 export function isAmbiguousIdConflict(error: unknown): error is ApiError {
 	return error instanceof ApiError && error.status === 409;
 }

@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { lstat, mkdir, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import lockfile from "proper-lockfile";
+import { isMap, parseDocument as parseYamlDocument } from "yaml";
 import {
 	ARCHIVED_TASK_DIRECTORIES,
 	DEFAULT_DIRECTORIES,
@@ -20,6 +22,7 @@ import {
 	resolveBacklogDirectoryFromRootConfig,
 } from "../utils/backlog-directory.ts";
 import {
+	documentIdKey,
 	documentIdsEqual,
 	documentNotFoundMessage,
 	findDocumentById,
@@ -38,6 +41,7 @@ import {
 	normalizeId,
 } from "../utils/prefix-config.ts";
 import { matchesProjectFilter } from "../utils/project-config.ts";
+import { getRecordRevision } from "../utils/record-revision.ts";
 import { normalizeStatusSet, statusMatchesSet } from "../utils/status-filter.ts";
 import { withoutVacatedTaskLinks } from "../utils/task-links.ts";
 import {
@@ -52,6 +56,7 @@ import {
 } from "../utils/task-path.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 import { matchesTaskTypeFilter } from "../utils/task-type-config.ts";
+import { normalizeLegacyEditorConfig, serializeConfig } from "./config-serialization.ts";
 
 // Interface for task path resolution context
 interface TaskPathContext {
@@ -93,17 +98,17 @@ const CONFIG_KEY_LINE_PATTERN = /^\s*(?!-\s)[^\s#][^:]*:/;
  * continue it, stopping at the next key written at the same or lower indentation. Returns nothing
  * when the key is absent. The last occurrence wins, which is what YAML does with a repeated key.
  *
- * A config key belongs at column 0, so an unindented line always outranks an indented look-alike:
- * without that rule a `statuses:` line nested inside another key's mapping or block scalar would
- * hijack the real key. Indented matches are used only when the key appears nowhere at column 0.
+ * Use the root mapping's indentation when known, excluding nested mappings and block scalars.
+ * For malformed legacy YAML, prefer column 0 and fall back to an indented key when absent there.
  */
-function extractConfigKeyYaml(content: string, key: string): string | undefined {
+function extractConfigKeyYaml(content: string, key: string, rootIndent?: number): string | undefined {
 	const lines = content.split(/\r?\n/);
 	const keyPattern = new RegExp(`^(\\s*)${key}\\s*:`);
 	const keyIndent = (line: string) => line.match(keyPattern)?.[1]?.length;
-	const startIndex = lines.some((line) => keyIndent(line) === 0)
-		? lines.findLastIndex((line) => keyIndent(line) === 0)
-		: lines.findLastIndex((line) => keyIndent(line) !== undefined);
+	const indent = rootIndent ?? (lines.some((line) => keyIndent(line) === 0) ? 0 : undefined);
+	const startIndex = lines.findLastIndex((line) =>
+		indent === undefined ? keyIndent(line) !== undefined : keyIndent(line) === indent,
+	);
 	if (startIndex === -1) {
 		return undefined;
 	}
@@ -200,8 +205,13 @@ function readYamlKey(document: string, key: string): { value: unknown } | { erro
  * guessed value. Returns nothing when the key is absent or carries no value; `default_assignee` also
  * accepts a single scalar name.
  */
-function parseConfigListValue(content: string, key: ConfigListKey, configPath: string): string[] | undefined {
-	const block = extractConfigKeyYaml(content, key);
+function parseConfigListValue(
+	content: string,
+	key: ConfigListKey,
+	configPath: string,
+	rootIndent?: number,
+): string[] | undefined {
+	const block = extractConfigKeyYaml(content, key, rootIndent);
 	if (block === undefined) {
 		return undefined;
 	}
@@ -348,6 +358,13 @@ export class DraftIdentityError extends Error {
 		);
 		this.name = "DraftIdentityError";
 	}
+}
+
+function requireRecordFilename(name: string, recordKind: string): string {
+	if (name === "" || name === "." || name === ".." || /[\\/]/.test(name)) {
+		throw new Error(`${recordKind} path must be one file name in its folder: ${name}`);
+	}
+	return name;
 }
 
 export class FileSystem {
@@ -702,7 +719,7 @@ export class FileSystem {
 		if (!filePath) {
 			throw new Error(`Cannot lock task ${task.id} for editing without its file path.`);
 		}
-		return await this.withEntityFileLock("task", task.id, filePath, fn);
+		return await this.withEntityLock("task", task.id, fn, filePath);
 	}
 
 	/**
@@ -714,23 +731,36 @@ export class FileSystem {
 		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") {
 			return await fn();
 		}
-		return await this.withEntityFileLock("draft", reference.canonicalId, reference.filePath, fn);
+		return await this.withEntityLock("draft", reference.canonicalId, fn, reference.filePath);
 	}
 
-	private async withEntityFileLock<T>(
-		scope: "task" | "draft",
+	async withDocumentLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") return await fn();
+		const key = documentIdKey(id);
+		// An empty ID cannot match a record. Let the caller return its usual missing-record result.
+		if (!key) return await fn();
+		return await this.withEntityLock("document", key, fn);
+	}
+
+	private async withEntityLock<T>(
+		scope: "task" | "draft" | "document",
 		entityId: string,
-		filePath: string,
 		fn: () => Promise<T>,
+		filePath?: string,
 	): Promise<T> {
 		const lockKey = entityId
 			.trim()
 			.toLowerCase()
 			.replace(/[^a-z0-9._-]+/g, "-")
 			.replace(/^\.+/, "");
+		let lockName = `${scope}-${lockKey || "unknown"}`;
+		// Content IDs come from Markdown. Hash IDs that cannot keep their exact spelling in a portable lock filename.
+		if (filePath === undefined && (lockKey !== entityId || lockName.length > 255 || lockName.endsWith("."))) {
+			lockName = `${scope}-${createHash("sha256").update(entityId).digest("hex")}`;
+		}
 		return await this.withLockTarget(
 			filePath,
-			join(await this.getBacklogDir(), ".locks", `${scope}-${lockKey || "unknown"}`),
+			join(await this.getBacklogDir(), ".locks", lockName),
 			{ staleMs: DEFAULT_CREATE_LOCK_STALE_MS, retries: 0, retryDelayMs: 0 },
 			(error) => this.toTaskLockError(error, entityId),
 			fn,
@@ -773,7 +803,7 @@ export class FileSystem {
 	}
 
 	private async withLockTarget<T>(
-		targetPath: string,
+		targetPath: string | undefined,
 		lockDir: string,
 		settings: LockAttemptSettings,
 		toError: (error: unknown) => Error,
@@ -783,9 +813,9 @@ export class FileSystem {
 
 		let release: (() => Promise<void>) | undefined;
 		try {
-			release = await lockfile.lock(targetPath, {
+			release = await lockfile.lock(targetPath ?? lockDir, {
 				lockfilePath: lockDir,
-				realpath: true,
+				realpath: targetPath !== undefined,
 				stale: Math.max(settings.staleMs, 2_000),
 				retries: {
 					retries: settings.retries,
@@ -878,6 +908,7 @@ export class FileSystem {
 		const content = serializeTask(normalizedTask, originalContent);
 
 		await this.writeRecordFile(filepath, content, loadedFromPath);
+		task.revision = getRecordRevision(content);
 		return filepath;
 	}
 
@@ -1299,6 +1330,7 @@ export class FileSystem {
 		const content = serializeTask({ ...task, id: draftId }, originalContent);
 
 		await this.writeRecordFile(filepath, content, loadedFromPath);
+		task.revision = getRecordRevision(content);
 		return filepath;
 	}
 
@@ -1485,7 +1517,7 @@ export class FileSystem {
 		const docsDir = await this.getDocsDir();
 		const canonicalId = normalizeDocumentId(document.id);
 		document.id = canonicalId;
-		const filename = `${canonicalId} - ${this.sanitizeFilename(document.title)}.md`;
+		const filename = requireRecordFilename(`${canonicalId} - ${this.sanitizeFilename(document.title)}.md`, "Document");
 		const normalizedSubPath = normalizeDocumentSubPath(subPath);
 		const relativePath = normalizedSubPath ? `${normalizedSubPath}/${filename}` : filename;
 		const filepath = join(docsDir, ...relativePath.split("/"));
@@ -1493,12 +1525,9 @@ export class FileSystem {
 		const originalFile = loadedFromPath ? Bun.file(loadedFromPath) : undefined;
 		const originalContent = (await originalFile?.exists()) ? await originalFile?.text() : undefined;
 
-		const movedFrom = await this.writeRecordFile(
-			filepath,
-			serializeDocument(document, originalContent),
-			loadedFromPath,
-		);
-
+		const content = serializeDocument(document, originalContent);
+		const movedFrom = await this.writeRecordFile(filepath, content, loadedFromPath);
+		document.revision = getRecordRevision(content);
 		document.path = relativePath;
 		return { relativePath, movedFrom };
 	}
@@ -1723,7 +1752,7 @@ export class FileSystem {
 			.replace(/\s+/g, "-")
 			.toLowerCase()
 			.slice(0, 50);
-		return `${id} - ${safeTitle}.md`;
+		return requireRecordFilename(`${id} - ${safeTitle}.md`, "Milestone");
 	}
 
 	private serializeMilestoneContent(id: string, title: string, rawContent: string, dueDate?: string): string {
@@ -2106,7 +2135,13 @@ ${description || `Milestone: ${title}`}`,
 			delete normalizedConfig.backlogDirectory;
 		}
 		const configPath = this.resolvedConfigPath;
-		const content = this.serializeConfig(normalizedConfig);
+		let original: string | undefined;
+		try {
+			original = await readFile(configPath, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+		const content = serializeConfig(normalizedConfig, original, configPath);
 		await Bun.write(configPath, content);
 		this.cachedConfig = normalizedConfig;
 		this.cachedConfigSnapshot = { path: configPath, content };
@@ -2134,11 +2169,17 @@ ${description || `Milestone: ${title}`}`,
 		}
 	}
 
-	parseConfig(content: string): BacklogConfig {
+	parseConfig(source: string): BacklogConfig {
+		const content = normalizeLegacyEditorConfig(source.replace(/^\uFEFF/, ""));
+		const document = parseYamlDocument(content, { uniqueKeys: false });
+		// Valid YAML identifies the root mapping. Keep the legacy per-key fallback for malformed files.
+		const rootStart = !document.errors.length && isMap(document.contents) ? document.contents.range?.[0] : undefined;
+		const rootIndent = rootStart === undefined ? undefined : rootStart - content.lastIndexOf("\n", rootStart - 1) - 1;
 		const config: Partial<BacklogConfig> = {};
-		const parsedDefinitionOfDone = this.parseDefinitionOfDone(content);
+		const parsedDefinitionOfDone = this.parseDefinitionOfDone(content, rootIndent);
 		// Every list key goes through the same strict parse, which throws rather than guess.
-		const parseListValue = (key: ConfigListKey) => parseConfigListValue(content, key, this.resolvedConfigPath);
+		const parseListValue = (key: ConfigListKey) =>
+			parseConfigListValue(content, key, this.resolvedConfigPath, rootIndent);
 		config.statuses = parseListValue("statuses");
 		config.labels = parseListValue("labels");
 		config.types = parseListValue("types");
@@ -2148,6 +2189,7 @@ ${description || `Milestone: ${title}`}`,
 		const lines = content.split("\n");
 
 		for (const line of lines) {
+			if (rootIndent !== undefined && line.length - line.trimStart().length !== rootIndent) continue;
 			const trimmed = line.trim();
 			if (!trimmed || trimmed.startsWith("#")) continue;
 
@@ -2155,17 +2197,26 @@ ${description || `Milestone: ${title}`}`,
 			if (colonIndex === -1) continue;
 
 			const key = trimmed.substring(0, colonIndex).trim();
-			const value = trimmed.substring(colonIndex + 1).trim();
+			const readScalar = () => {
+				const rawValue = trimmed.substring(colonIndex + 1).trim();
+				const block = extractConfigKeyYaml(content, key, rootIndent) ?? trimmed;
+				const parsed = readYamlKey(block, key);
+				const resolved = "value" in parsed ? parsed : readYamlKey(content, key);
+				// Decode escaping and comments without rejecting scalar text the legacy reader accepted.
+				return "value" in resolved && resolved.value !== null && typeof resolved.value !== "object"
+					? String(resolved.value ?? "")
+					: rawValue.replace(/^(['"])(.*)\1$/, "$2");
+			};
 
 			switch (key) {
 				case "project_name":
-					config.projectName = value.replace(/['"]/g, "");
+					config.projectName = readScalar();
 					break;
 				case "default_reporter":
-					config.defaultReporter = value.replace(/['"]/g, "");
+					config.defaultReporter = readScalar();
 					break;
 				case "default_status":
-					config.defaultStatus = value.replace(/['"]/g, "");
+					config.defaultStatus = readScalar();
 					break;
 				case "definition_of_done":
 					if (parsedDefinitionOfDone !== undefined) {
@@ -2173,60 +2224,64 @@ ${description || `Milestone: ${title}`}`,
 					}
 					break;
 				case "date_format":
-					config.dateFormat = value.replace(/['"]/g, "");
+					config.dateFormat = readScalar();
 					break;
 				case "max_column_width":
-					config.maxColumnWidth = Number.parseInt(value, 10);
+					config.maxColumnWidth = Number.parseInt(readScalar(), 10);
 					break;
 				case "default_editor":
-					config.defaultEditor = value.replace(/["']/g, "");
+					config.defaultEditor = readScalar();
 					break;
 				case "auto_open_browser":
-					config.autoOpenBrowser = value.toLowerCase() === "true";
+					config.autoOpenBrowser = readScalar().toLowerCase() === "true";
 					break;
 				case "hide_empty_columns":
-					config.hideEmptyColumns = value.toLowerCase() === "true";
+					config.hideEmptyColumns = readScalar().toLowerCase() === "true";
 					break;
 				case "default_port":
-					config.defaultPort = Number.parseInt(value, 10);
+					config.defaultPort = Number.parseInt(readScalar(), 10);
 					break;
 				case "remote_operations":
-					config.remoteOperations = value.toLowerCase() === "true";
+					config.remoteOperations = readScalar().toLowerCase() === "true";
 					break;
+				case "task_resolution_strategy": {
+					const strategy = readScalar();
+					if (strategy === "most_recent" || strategy === "most_progressed") config.taskResolutionStrategy = strategy;
+					break;
+				}
 				case "automatic_task_management":
 				case "automaticTaskManagement":
-					config.automaticTaskManagement = value.toLowerCase() === "true";
+					config.automaticTaskManagement = readScalar().toLowerCase() === "true";
 					break;
 				case "auto_commit":
-					config.autoCommit = value.toLowerCase() === "true";
+					config.autoCommit = readScalar().toLowerCase() === "true";
 					break;
 				case "filesystem_only":
 				case "filesystemOnly":
-					config.filesystemOnly = value.toLowerCase() === "true";
+					config.filesystemOnly = readScalar().toLowerCase() === "true";
 					break;
 				case "zero_padded_ids":
-					config.zeroPaddedIds = Number.parseInt(value, 10);
+					config.zeroPaddedIds = Number.parseInt(readScalar(), 10);
 					break;
 				case "bypass_git_hooks":
-					config.bypassGitHooks = value.toLowerCase() === "true";
+					config.bypassGitHooks = readScalar().toLowerCase() === "true";
 					break;
 				case "check_active_branches":
-					config.checkActiveBranches = value.toLowerCase() === "true";
+					config.checkActiveBranches = readScalar().toLowerCase() === "true";
 					break;
 				case "active_branch_days":
-					config.activeBranchDays = Number.parseInt(value, 10);
+					config.activeBranchDays = Number.parseInt(readScalar(), 10);
 					break;
 				case "onStatusChange":
 				case "on_status_change":
-					// Remove surrounding quotes if present, but preserve inner content
-					config.onStatusChange = value.replace(/^['"]|['"]$/g, "");
+					config.onStatusChange = readScalar();
 					break;
 				case "task_prefix":
-					config.prefixes = { task: value.replace(/['"]/g, "") };
+					config.prefixes = { task: readScalar() };
 					break;
 				case "backlog_directory":
 				case "backlogDirectory":
-					config.backlogDirectory = value.replace(/['"]/g, "");
+					config.backlogDirectory = readScalar();
 					break;
 			}
 		}
@@ -2250,6 +2305,7 @@ ${description || `Milestone: ${title}`}`,
 			defaultPort: config.defaultPort,
 			remoteOperations: config.remoteOperations,
 			automaticTaskManagement: config.automaticTaskManagement,
+			taskResolutionStrategy: config.taskResolutionStrategy,
 			autoCommit: config.autoCommit,
 			filesystemOnly: config.filesystemOnly,
 			zeroPaddedIds: config.zeroPaddedIds,
@@ -2262,55 +2318,8 @@ ${description || `Milestone: ${title}`}`,
 		};
 	}
 
-	private serializeConfig(config: BacklogConfig): string {
-		const normalizedDefinitionOfDone = this.normalizeDefinitionOfDone(config.definitionOfDone);
-		const lines = [
-			`project_name: "${config.projectName}"`,
-			...(config.defaultAssignee?.length
-				? [`default_assignee: [${config.defaultAssignee.map((assignee) => JSON.stringify(assignee)).join(", ")}]`]
-				: []),
-			...(config.defaultReporter ? [`default_reporter: "${config.defaultReporter}"`] : []),
-			...(config.defaultStatus ? [`default_status: "${config.defaultStatus}"`] : []),
-			`statuses: [${config.statuses.map((s) => `"${s}"`).join(", ")}]`,
-			`labels: [${config.labels.map((l) => `"${l}"`).join(", ")}]`,
-			...(config.types && config.types.length > 0 ? [`types: [${config.types.map((t) => `"${t}"`).join(", ")}]`] : []),
-			...(config.priorities && config.priorities.length > 0
-				? [`priorities: [${config.priorities.map((p) => `"${p}"`).join(", ")}]`]
-				: []),
-			...(config.projects && config.projects.length > 0
-				? [`projects: [${config.projects.map((p) => `"${p}"`).join(", ")}]`]
-				: []),
-			...(Array.isArray(normalizedDefinitionOfDone)
-				? [`definition_of_done: [${normalizedDefinitionOfDone.map((item) => JSON.stringify(item)).join(", ")}]`]
-				: []),
-			`date_format: ${config.dateFormat}`,
-			...(config.maxColumnWidth ? [`max_column_width: ${config.maxColumnWidth}`] : []),
-			...(config.defaultEditor ? [`default_editor: "${config.defaultEditor}"`] : []),
-			...(typeof config.autoOpenBrowser === "boolean" ? [`auto_open_browser: ${config.autoOpenBrowser}`] : []),
-			...(typeof config.hideEmptyColumns === "boolean" ? [`hide_empty_columns: ${config.hideEmptyColumns}`] : []),
-			...(config.defaultPort ? [`default_port: ${config.defaultPort}`] : []),
-			...(typeof config.remoteOperations === "boolean" ? [`remote_operations: ${config.remoteOperations}`] : []),
-			...(typeof config.automaticTaskManagement === "boolean"
-				? [`automatic_task_management: ${config.automaticTaskManagement}`]
-				: []),
-			...(typeof config.autoCommit === "boolean" ? [`auto_commit: ${config.autoCommit}`] : []),
-			...(typeof config.filesystemOnly === "boolean" ? [`filesystem_only: ${config.filesystemOnly}`] : []),
-			...(typeof config.zeroPaddedIds === "number" ? [`zero_padded_ids: ${config.zeroPaddedIds}`] : []),
-			...(typeof config.bypassGitHooks === "boolean" ? [`bypass_git_hooks: ${config.bypassGitHooks}`] : []),
-			...(typeof config.checkActiveBranches === "boolean"
-				? [`check_active_branches: ${config.checkActiveBranches}`]
-				: []),
-			...(typeof config.activeBranchDays === "number" ? [`active_branch_days: ${config.activeBranchDays}`] : []),
-			...(config.onStatusChange ? [`onStatusChange: '${config.onStatusChange}'`] : []),
-			...(config.prefixes?.task ? [`task_prefix: "${config.prefixes.task}"`] : []),
-			...(config.backlogDirectory ? [`backlog_directory: "${config.backlogDirectory}"`] : []),
-		];
-
-		return `${lines.join("\n")}\n`;
-	}
-
-	private parseDefinitionOfDone(content: string): string[] | undefined {
-		const definitionOfDoneYaml = extractConfigKeyYaml(content, "definition_of_done");
+	private parseDefinitionOfDone(content: string, rootIndent?: number): string[] | undefined {
+		const definitionOfDoneYaml = extractConfigKeyYaml(content, "definition_of_done", rootIndent);
 		const legacyEscapedDefinitionOfDoneYaml = definitionOfDoneYaml
 			? this.escapeLegacyDefinitionOfDoneBackslashes(definitionOfDoneYaml)
 			: undefined;

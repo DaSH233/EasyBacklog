@@ -17,6 +17,12 @@ EasyBacklog 是一个本地任务管理工具，基于 Alex Gavrilescu 发起的
 | 项目可控制 AI 自动管理任务 | 初始化时选择是否允许 AI 在开发过程中自动创建和更新任务。默认关闭时，仍可手动管理任务，也可明确要求 AI 操作指定任务。 |
 | 提供 EasyBacklog Skill | 在 Codex 中调用 Skill 可以打开或复用当前项目的看板，并按项目设置和任务阶段读取相应指南。 |
 
+## 安全编辑
+
+在浏览器中编辑任务、草稿或文档时，如果其他窗口、CLI 或 MCP 已修改同一份文件，编辑器会保留你的输入并提示有新版本。请先复制需要保留的内容，再点「刷新并放弃本地更改」。离开有未保存更改的文档或关闭页面时，浏览器会提示确认。
+
+文档更新、归档、恢复和永久删除共用同一把锁。遇到文件正在修改的提示，请重新读取文档，核对内容后再试。Markdown 文件头仅支持 YAML，开头可用 `---`、`---yaml` 或 `---yml`。
+
 ## 文档模板
 
 新建文档时，编辑器按界面语言填入对应提纲。切换类型时，未编辑的模板会随之切换，已经填写的正文会保留。清空正文后可直接保存空白文档。
@@ -88,5 +94,7 @@ backlog task view TASK-1 --plain
 ### 配置项目和 AI 协作
 
 运行 `backlog config` 打开项目配置向导，或用 `backlog config get automaticTaskManagement` 查看当前项目的自动任务管理设置。[配置参考](ADVANCED-CONFIG.md)
+
+保存项目配置时会保留 YAML 注释和自定义字段。浏览器只接受本机同源请求，设置页无法修改会运行命令的配置项。可在终端运行 `backlog config set defaultEditor "code --wait"` 指定默认编辑器。
 
 使用 Codex 时，可将仓库中的整个 [EasyBacklog Skill 目录](skills/easybacklog) 复制到目标项目的 `.agents/skills/easybacklog`，在新会话中输入 `$easybacklog`。目标项目需已初始化，并能在其目录运行上面构建的 `backlog` 命令。

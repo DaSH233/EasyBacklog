@@ -1,9 +1,11 @@
+import NewerVersionNotice from "./NewerVersionNotice";
+import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
 import ReferencedBy from "./ReferencedBy";
 import { readContentViewMode, rememberContentViewMode } from "../utils/content-view-mode";
 import { useTranslation } from "../contexts/LanguageContext";
-import {useState, useEffect, memo, useCallback} from 'react';
-import {useParams, useNavigate, useSearchParams} from 'react-router-dom';
-import {apiClient, isAmbiguousIdConflict} from '../lib/api';
+import {useState, useEffect, memo, useRef, useLayoutEffect} from 'react';
+import {useBlocker, useParams, useNavigate, useSearchParams} from 'react-router-dom';
+import {apiClient, hasConflictCode, isAmbiguousIdConflict} from '../lib/api';
 import MDEditor from './LocalizedMarkdownEditor';
 import MermaidMarkdown from './MermaidMarkdown';
 import { DECISION_STATUSES, DOCUMENT_TYPE_VALUES, type DecisionStatus, type Document, type DocumentType } from '../../types';
@@ -67,11 +69,6 @@ const MarkdownEditor = memo(function MarkdownEditor({
     );
 });
 
-// Utility function to add doc prefix for API calls
-const addDocPrefix = (id: string): string => {
-    return id.startsWith('doc-') ? id : `doc-${id}`;
-};
-
 const getDocumentDirectory = (path?: string): string => {
     if (!path) return '';
     return path.split(/[\\/]+/).slice(0, -1).join('/');
@@ -84,18 +81,15 @@ interface DocumentationDetailProps {
 }
 
 export default function DocumentationDetail({docs, onRefreshData, dateFormat}: DocumentationDetailProps) {
-  const { t } = useTranslation();
+    const { t } = useTranslation();
     const {id, title} = useParams<{ id: string; title: string }>();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const [document, setDocument] = useState<Document | null>(null);
     // Only an untouched template follows type and language changes. An explicit empty body is valid.
-    const [body, setContent] = useState<string | undefined>('');
-    const [originalContent, setOriginalContent] = useState<string>('');
+    const [body, setContent] = useState<string | undefined>();
     const [docTitle, setDocTitle] = useState<string>('');
-    const [originalDocTitle, setOriginalDocTitle] = useState<string>('');
     const [docPath, setDocPath] = useState<string>('');
-    const [originalDocPath, setOriginalDocPath] = useState<string>('');
     const [selectedType, setSelectedType] = useState<DocumentType>();
     const [selectedStatus, setSelectedStatus] = useState<DecisionStatus>();
     const [isLoading, setIsLoading] = useState(true);
@@ -103,11 +97,18 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const [editRequested, setEditRequested] = useState(false);
     const [error, setError] = useState<Error | null>(null);
     const [saveError, setSaveError] = useState<Error | null>(null);
-    const [isNewDocument, setIsNewDocument] = useState(false);
+    const isNewDocument = id === 'new';
+    const [stale, setStale] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const session = useRef(0);
+    useLayoutEffect(() => () => { session.current += 1; }, [id]);
     const [showSaveSuccess, setShowSaveSuccess] = useState(false);
     // An archived document is read-only: it shows the Archived label and neither Edit nor Archive.
     const routeIdentity = id && id !== 'new' ? documentIdKey(id) : null;
     const currentDocument = document && routeIdentity && documentIdKey(document.id) === routeIdentity ? document : null;
+    const originalContent = currentDocument?.rawContent ?? '';
+    const originalDocTitle = currentDocument?.title ?? '';
+    const originalDocPath = getDocumentDirectory(currentDocument?.path);
     const isArchived = currentDocument?.archived === true;
     const docType = selectedType ?? currentDocument?.type ?? 'other';
     const content = body ?? documentTemplate(docType, t);
@@ -122,7 +123,18 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     };
     // The editor opens on request (the Edit button, `?edit=true` in the URL, the new page), but never
     // for an archived document: the request can come before or after the record has loaded.
-    const isEditing = editRequested && !isArchived;
+    const isEditing = editRequested && !isArchived && (isNewDocument || !!currentDocument);
+    const dirty = isEditing && (isNewDocument
+        ? !!(docTitle || docPath || body !== undefined || docType !== 'other' || decisionStatus)
+        : hasChanges);
+    const busy = isSaving || refreshing;
+    const canSave = hasChanges && !busy && !stale;
+    const mayLeave = () => !dirty || window.confirm(t("Discard unsaved changes?"));
+    const leavingAfterSave = useRef(false);
+    useUnsavedChangesWarning(dirty);
+    useBlocker(({currentLocation, nextLocation}) =>
+        !leavingAfterSave.current && currentLocation.pathname !== nextLocation.pathname && !mayLeave()
+    );
     const {archive, isArchiving, archiveError, dismissArchiveError} = useRecordArchive(
         'document',
         currentDocument && !isLoading && !isNewDocument ? {id: currentDocument.id, title: currentDocument.title} : null,
@@ -130,206 +142,150 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         onRefreshData,
     );
 
-    useEffect(() => {
-        let active = true;
+    const applyDocument = (record: Document) => {
+        setDocument(record);
+        setContent(record.rawContent ?? '');
+        setDocTitle(record.title);
+        setDocPath(getDocumentDirectory(record.path));
         setSelectedType(undefined);
         setSelectedStatus(undefined);
+        setStale(false);
         setSaveError(null);
-        if (id === 'new') {
-            // Handle new document creation
-            setIsNewDocument(true);
-            setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "edit") === "edit");
-            setIsLoading(false);
-            // Creating is unrelated to whatever failed to load before, so clear any load error.
-            // Otherwise a previous ambiguity notice keeps rendering instead of the create editor.
+        setError(null);
+    };
+
+    const listed = routeIdentity ? docs.find(d => documentIdKey(d.id) === routeIdentity) : undefined;
+    useEffect(() => {
+        if (!currentDocument) {
+            setIsSaving(false);
+            setRefreshing(false);
+            setStale(false);
+            setSelectedType(undefined);
+            setSelectedStatus(undefined);
+            setSaveError(null);
             setError(null);
             setDocument(null);
             setDocTitle('');
-            setOriginalDocTitle('');
             setDocPath('');
-            setOriginalDocPath('');
-            setContent(undefined);
-            setOriginalContent('');
-        } else if (id) {
-            setIsNewDocument(false);
-            setEditRequested(readContentViewMode("document", routeIdentity ?? undefined) === "edit");
-            void loadDocContent(() => active);
+            leavingAfterSave.current = false;
         }
-        return () => { active = false; };
-    }, [id, id === 'new' ? null : docs]);
+        if (isNewDocument) {
+            setEditRequested(true);
+            setIsLoading(false);
+            setContent(undefined);
+            return;
+        }
+        if (!routeIdentity) return;
+        // A sidebar refresh must never replace the editor's revision or its working copy.
+        if (isEditing && currentDocument) {
+            if (!busy && listed?.revision && currentDocument.revision && listed.revision !== currentDocument.revision) {
+                setStale(true);
+            }
+            return;
+        }
+        if (!currentDocument) setEditRequested(readContentViewMode("document", routeIdentity) === "edit");
+        let cancelled = false;
+        setIsLoading(true);
+        void apiClient.fetchDoc(routeIdentity).then(record => {
+            if (!cancelled) applyDocument(record);
+        }).catch(err => {
+            if (cancelled) return;
+            if (listed?.rawContent !== undefined && !isAmbiguousIdConflict(err)) applyDocument(listed);
+            else setError(err instanceof Error ? err : new Error("Failed to load document"));
+        }).finally(() => {
+            if (!cancelled) setIsLoading(false);
+        });
+        return () => { cancelled = true; };
+    }, [id, routeIdentity, listed?.revision, listed?.path, !!listed]);
 
     // Check for edit query parameter to start in edit mode
     useEffect(() => {
         if (searchParams.get('edit') === 'true') {
+            leavingAfterSave.current = false;
             setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "edit") === "edit");
             // Remove the edit parameter from URL
             setSearchParams(params => {
                 params.delete('edit');
                 return params;
-            });
+            }, {replace: true});
         }
     }, [searchParams, setSearchParams]);
 
-    const loadDocContent = useCallback(async (isCurrent: () => boolean) => {
+    const refreshDocument = async (preview = false) => {
+        if (!routeIdentity || busy) return;
+        const request = session.current;
+        setRefreshing(true);
         try {
-            setIsLoading(true);
-            setError(null);
-            setDocument(null);
-            setContent('');
-            setOriginalContent('');
-            if (!routeIdentity) {
-                setDocTitle('');
-                setOriginalDocTitle('');
-                setDocPath('');
-                setOriginalDocPath('');
-                return;
-            }
-            // Find document from props using the same identity as the route.
-            const prefixedId = routeIdentity;
-            const doc = docs.find(d => documentIdKey(d.id) === routeIdentity);
-            
-            // Always try to fetch the document from API, whether we found it in docs or not
-            // This ensures deep linking works even before the parent component loads the docs array
-            try {
-                const fullDoc = await apiClient.fetchDoc(prefixedId);
-                if (!isCurrent()) return;
-                setContent(fullDoc.rawContent || '');
-                setOriginalContent(fullDoc.rawContent || '');
-                setDocTitle(fullDoc.title || '');
-                setOriginalDocTitle(fullDoc.title || '');
-                setDocPath(getDocumentDirectory(fullDoc.path));
-                setOriginalDocPath(getDocumentDirectory(fullDoc.path));
-                // Update document state with full data
-                setDocument(fullDoc);
-            } catch (fetchError) {
-                if (!isCurrent()) return;
-                // Never fall back to the cached list entry when the ID is ambiguous: that entry is
-                // one of the candidates, and showing it would silently pick a winner.
-                if (isAmbiguousIdConflict(fetchError)) {
-                    setDocument(null);
-                    setError(fetchError);
-                    console.error('Failed to load document:', fetchError);
-                } else if (!doc) {
-                    // If fetch fails and we don't have the doc in props, show error
-                    setError(new Error(t("Document with ID \"{0}\" not found", { "0": prefixedId })));
-                    console.error('Failed to load document:', fetchError);
-                } else {
-                    // We have basic info from props even if fetch failed
-                    setDocument(doc);
-                    setDocTitle(doc.title || '');
-                    setOriginalDocTitle(doc.title || '');
-                    setDocPath(getDocumentDirectory(doc.path));
-                    setOriginalDocPath(getDocumentDirectory(doc.path));
-                }
+            const latest = await apiClient.fetchDoc(routeIdentity);
+            if (session.current !== request) return;
+            applyDocument(latest);
+            if (preview) {
+                rememberContentViewMode("document", routeIdentity, "preview");
+                setEditRequested(false);
             }
         } catch (err) {
-            if (!isCurrent()) return;
-            const error = err instanceof Error ? err : new Error('Failed to load document');
-            setError(error);
-            console.error('Failed to load document:', error);
+            if (session.current === request) setSaveError(err instanceof Error ? err : new Error("Failed to load document"));
         } finally {
-            if (isCurrent()) setIsLoading(false);
+            if (session.current === request) setRefreshing(false);
         }
-    }, [routeIdentity, docs, t]);
+    };
 
     const handleSave = async () => {
+        if (!canSave || !id || (!isNewDocument && !currentDocument)) return;
         if (!docTitle.trim()) {
             setSaveError(new Error('Document title is required'));
             return;
         }
-
+        const request = session.current;
+        setIsSaving(true);
+        setSaveError(null);
         try {
-            setIsSaving(true);
-            setSaveError(null);
             const normalizedTitle = docTitle.trim();
             const normalizedPath = docPath.trim();
-
-            if (isNewDocument) {
-                // Create new document
-                const result = await apiClient.createDoc({ title: normalizedTitle, content, path: normalizedPath, type: docType, decisionStatus });
-                // Refresh data and navigate to the new document
-                await onRefreshData();
-                // Show success toast
-                setShowSaveSuccess(true);
-                setTimeout(() => setShowSaveSuccess(false), 4000);
-                // Exit edit mode and navigate to the new document
-                setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "preview") === "edit");
-                setIsNewDocument(false);
-                setDocTitle(normalizedTitle);
-                setOriginalDocTitle(normalizedTitle);
-                setDocPath(getDocumentDirectory(result.path) || normalizedPath);
-                setOriginalDocPath(getDocumentDirectory(result.path) || normalizedPath);
-                // Use the returned document ID for navigation
-                const documentId = result.id.replace('doc-', ''); // Remove prefix for URL
-                navigate(`/documentation/${documentId}/${sanitizeUrlTitle(normalizedTitle)}`);
-            } else {
-                // Update existing document
-                if (!id) return;
-
-                // Check if title has changed
-                const titleChanged = normalizedTitle !== originalDocTitle;
-                const pathChanged = normalizedPath !== originalDocPath;
-
-                const updatedDocument = await apiClient.updateDoc({
-                    id: addDocPrefix(id),
+            const saved = !currentDocument
+                ? await apiClient.createDoc({ title: normalizedTitle, content, path: normalizedPath, type: docType, decisionStatus })
+                : await apiClient.updateDoc({
+                    id: currentDocument.id,
+                    expectedRevision: currentDocument.revision,
                     content: statusChanged && decisionStatus && content === originalContent ? undefined : content,
-                    title: titleChanged ? normalizedTitle : undefined,
-                    path: pathChanged ? normalizedPath : undefined,
+                    title: normalizedTitle !== originalDocTitle ? normalizedTitle : undefined,
+                    path: normalizedPath !== originalDocPath ? normalizedPath : undefined,
                     type: docType !== currentDocument?.type ? docType : undefined,
                     decisionStatus: statusChanged ? decisionStatus : undefined,
                 });
-                setDocument(updatedDocument);
-                setContent(updatedDocument.rawContent);
-                setOriginalContent(updatedDocument.rawContent);
-                setSelectedType(undefined);
-                setSelectedStatus(undefined);
-
-                // Update original title to the new value
-                if (titleChanged) {
-                    setDocTitle(normalizedTitle);
-                    setOriginalDocTitle(normalizedTitle);
-                }
-                if (pathChanged) {
-                    const updatedPath = getDocumentDirectory(updatedDocument.path) || normalizedPath;
-                    setDocPath(updatedPath);
-                    setOriginalDocPath(updatedPath);
-                }
-
-                // Refresh data from parent
-                await onRefreshData();
-                // Show success toast
-                setShowSaveSuccess(true);
-                setTimeout(() => setShowSaveSuccess(false), 4000);
-                // Exit edit mode and navigate to document detail page (this will load in preview mode)
-                setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "preview") === "edit");
-                navigate(`/documentation/${id}/${sanitizeUrlTitle(normalizedTitle)}`);
-            }
+            if (session.current !== request) return;
+            applyDocument(saved);
+            leavingAfterSave.current = true;
+            setEditRequested(false);
+            rememberContentViewMode("document", saved.id, "preview");
+            setShowSaveSuccess(true);
+            setTimeout(() => setShowSaveSuccess(false), 4000);
+            const documentId = saved.id.replace('doc-', '');
+            navigate(`/documentation/${documentId}/${sanitizeUrlTitle(saved.title)}`);
+            void onRefreshData().catch(err => console.error("Failed to refresh the document list", err));
         } catch (err) {
-            const error = err instanceof Error ? err : new Error('Failed to save document');
-            setSaveError(error);
-            console.error('Failed to save document:', error);
+            if (session.current !== request) return;
+            if (hasConflictCode(err, "DOCUMENT_CHANGED")) setStale(true);
+            else setSaveError(err instanceof Error ? err : new Error('Failed to save document'));
         } finally {
-            setIsSaving(false);
+            if (session.current === request) setIsSaving(false);
         }
     };
 
     const handleEdit = () => {
-        setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "edit") === "edit");
+        leavingAfterSave.current = false;
+        rememberContentViewMode("document", routeIdentity ?? undefined, "edit");
+        setEditRequested(true);
     };
 
     const handleCancelEdit = () => {
         if (isNewDocument) {
-            // Navigate back for new documents
             navigate('/documentation');
-        } else {
-            // Revert changes for existing documents
-            setContent(originalContent);
-            setDocTitle(originalDocTitle);
-            setDocPath(originalDocPath);
-            setSelectedType(undefined);
-            setSelectedStatus(undefined);
-            setSaveError(null);
-            setEditRequested(rememberContentViewMode("document", routeIdentity ?? undefined, "preview") === "edit");
+        } else if (currentDocument && mayLeave()) {
+            if (stale) return void refreshDocument(true);
+            applyDocument(currentDocument);
+            rememberContentViewMode("document", routeIdentity ?? undefined, "preview");
+            setEditRequested(false);
         }
     };
 
@@ -361,9 +317,11 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         return <AmbiguousIdNotice message={t(error.message)} />;
     }
 
+    if (error) return <div role="alert" className="p-8">{t(error.message)}</div>;
+
     return (
         <ErrorBoundary>
-            <div className="min-w-0 min-h-full bg-white dark:bg-gray-900 flex flex-col transition-colors duration-200">
+            <div inert={busy} className="min-w-0 min-h-full bg-white dark:bg-gray-900 flex flex-col transition-colors duration-200">
                 {/* Header Section - Confluence/Linear Style */}
                 <div className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 transition-colors duration-200">
                     <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 py-6">
@@ -469,9 +427,9 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
 	                                        >{t("Cancel")}</button>
                                         <button
                                             onClick={handleSave}
-                                            disabled={!hasChanges || isSaving}
+                                            disabled={!canSave}
 	                                            className={`inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200 ${
-	                                                hasChanges && !isSaving
+	                                                canSave
 	                                                    ? 'bg-blue-600 dark:bg-blue-600 text-white hover:bg-blue-700 dark:hover:bg-blue-700 focus:ring-blue-500 dark:focus:ring-blue-400'
 	                                                    : 'bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
 	                                            }`}
@@ -488,6 +446,9 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                             </div>
                         </div>
                     </div>
+                    {stale && isEditing && (
+                        <NewerVersionNotice kind="document" refreshing={refreshing} onRefresh={() => void refreshDocument()} />
+                    )}
                     {archiveError && <ArchiveRefusal message={archiveError} onDismiss={dismissArchiveError} />}
                 </div>
 

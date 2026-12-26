@@ -39,6 +39,8 @@ describe("BacklogServer init endpoint", () => {
 
 		const config = await new Core(TEST_DIR).filesystem.loadConfig();
 		expect(config?.filesystemOnly).toBe(false);
+		// Initializing a project must not override the task loader's default strategy.
+		expect(config?.taskResolutionStrategy).toBeUndefined();
 		expect(config?.remoteOperations).toBe(true);
 		expect(config?.checkActiveBranches).toBe(true);
 	});

@@ -115,6 +115,9 @@ export class DocumentHandlers {
 			return await runCoreOperation(operation);
 		} catch (error) {
 			if (error instanceof BacklogToolError || isAmbiguousIdError(error)) throw error;
+			if (error instanceof Error && error.message.startsWith("Document not found:")) {
+				throw new BacklogToolError(error.message, "DOCUMENT_NOT_FOUND");
+			}
 			throw new BacklogToolError(
 				error instanceof Error ? `${failure}: ${error.message}` : `${failure}.`,
 				"OPERATION_FAILED",
@@ -132,8 +135,6 @@ export class DocumentHandlers {
 	}
 
 	async updateDocument(args: DocumentUpdateArgs): Promise<CallToolResult> {
-		await this.loadDocumentOrThrow(args.id);
-
 		const document = await this.changeDocument("Failed to update document", () =>
 			this.core.updateDocumentFromInput(args),
 		);

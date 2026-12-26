@@ -2,7 +2,8 @@ import type { AcceptanceCriterion, Document, Milestone, ParsedMarkdown, Task } f
 import { documentDecisionStatus } from "../utils/document-decision.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
-import { parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
+import { getRecordRevision } from "../utils/record-revision.ts";
+import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
 import {
 	AcceptanceCriteriaManager,
 	CommentsManager,
@@ -47,18 +48,11 @@ function normalizeDate(value: unknown): string {
 }
 
 export function parseMarkdown(content: string, dateFields: readonly string[] = []): ParsedMarkdown {
-	// Updated regex to handle both Windows (\r\n) and Unix (\n) line endings
-	const fmRegex = /^---\r?\n([\s\S]*?)\r?\n---/;
-	const match = content.match(fmRegex);
-	let toParse = content;
-
-	if (match) {
-		const processed = preprocessFrontmatter(match[1] || "");
-		// Replace with consistent line endings
-		toParse = content.replace(fmRegex, () => `---\n${processed}\n---`);
-	}
-
-	const parsed = parseFrontmatter(toParse, dateFields);
+	const source = normalizeYamlOpeningLine(content).replace(
+		/^---\r?\n([\s\S]*?)\r?\n---/,
+		(_header, fields: string) => `---\n${preprocessFrontmatter(fields)}\n---`,
+	);
+	const parsed = parseFrontmatter(source, dateFields);
 	return {
 		frontmatter: parsed.data,
 		content: parsed.content.trim(),
@@ -104,6 +98,7 @@ export function parseTask(content: string): Task {
 	const finalSummarySection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.finalSummary) || undefined;
 
 	return {
+		revision: getRecordRevision(content),
 		id,
 		title: String(frontmatter.title || ""),
 		status: String(frontmatter.status || ""),
@@ -145,6 +140,7 @@ export function parseDocument(content: string): Document {
 	const type = String(frontmatter.type || "other") as Document["type"];
 
 	return {
+		revision: getRecordRevision(content),
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
 		type,

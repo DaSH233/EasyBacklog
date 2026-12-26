@@ -91,6 +91,38 @@ describe("BacklogServer document endpoints", () => {
 		expect(updated.path).toBe("runbooks/doc-1 - Install-Guide.md");
 	});
 
+	it("rejects stale and malformed revisions without overwriting decision status or content", async () => {
+		const created = await fetchJson<Document>("/api/docs", {
+			method: "POST",
+			body: JSON.stringify({ title: "Storage", type: "decision", content: "Original" }),
+		});
+		const path = "/api/docs/doc-1";
+		const original = await fetchJson<Document>(path);
+		expect(original.revision).toBeTruthy();
+		expect(created.revision).toBe(original.revision);
+		await retry(async () => expect((await fetchJson<Document[]>("/api/docs"))[0]?.revision).toBe(original.revision));
+		const accepted = await fetchJson<Document>(path, {
+			method: "PUT",
+			body: JSON.stringify({ decisionStatus: "accepted", expectedRevision: original.revision }),
+		});
+		expect(accepted.revision).not.toBe(original.revision);
+		expect(accepted.rawContent).toBe("Original");
+		const update = (expectedRevision: unknown) =>
+			fetch(`http://127.0.0.1:${serverPort}${path}`, {
+				method: "PUT",
+				body: JSON.stringify({ content: "Stale", expectedRevision }),
+			});
+		expect((await update(null)).status).toBe(400);
+		const conflict = await update(original.revision);
+		expect(conflict.status).toBe(409);
+		expect(await conflict.json()).toMatchObject({ code: "DOCUMENT_CHANGED" });
+		expect(await fetchJson<Document>(path)).toMatchObject({
+			decisionStatus: "accepted",
+			rawContent: "Original",
+			revision: accepted.revision,
+		});
+	});
+
 	it("uses the specification template only when content is omitted at creation", async () => {
 		const create = (content?: string) =>
 			fetchJson<Document>("/api/docs", {

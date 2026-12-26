@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { JSDOM } from "jsdom";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { BacklogConfig, Task } from "../types";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
+import type { BacklogConfig, Document as BacklogDocument, Task } from "../types";
 import DocumentationDetail from "../web/components/DocumentationDetail";
 import Settings from "../web/components/Settings";
 import SideNavigation from "../web/components/SideNavigation";
@@ -12,7 +12,7 @@ import TaskColumn from "../web/components/TaskColumn";
 import { TaskDetailsModal } from "../web/components/TaskDetailsModal";
 import { LanguageProvider, translate, useTranslation } from "../web/contexts/LanguageContext";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
-import { apiClient } from "../web/lib/api";
+import { apiClient, ApiError } from "../web/lib/api";
 import { setNativeInputValue } from "./react-dom-input";
 
 let root: Root | undefined;
@@ -227,11 +227,9 @@ describe("Web language preference", () => {
 		await render(
 			<ThemeProvider>
 				<Switcher />
-				<MemoryRouter initialEntries={["/documentation/new"]}>
-					<Routes>
-						<Route path="/documentation/:id" element={<DocumentationDetail docs={[]} onRefreshData={async () => {}} />} />
-					</Routes>
-				</MemoryRouter>
+				<RouterProvider router={createMemoryRouter([
+					{ path: "/documentation/:id", element: <DocumentationDetail docs={[]} onRefreshData={async () => {}} /> },
+				], { initialEntries: ["/documentation/new"] })} />
 			</ThemeProvider>,
 		);
 		const editor = container.querySelector("textarea")!;
@@ -261,6 +259,73 @@ describe("Web language preference", () => {
 		expect(editor.value).toBe("");
 		await choose("other");
 		expect(editor.value).toContain("## 摘要");
+	});
+
+	it("retains local text and stops a save when a new document revision arrives in the sidebar", async () => {
+		const container = setup("en");
+		const record: BacklogDocument = {
+			id: "doc-1", title: "Guide", type: "guide", rawContent: "Initial", createdDate: "2026-11-01", revision: "first",
+		};
+		const fetchDoc = spyOn(apiClient, "fetchDoc").mockResolvedValue(record);
+		mocks.push(fetchDoc);
+		function Page() {
+			const [doc, setDoc] = useState(record);
+			return <>
+				<button id="refresh-list" onClick={() => setDoc({ ...record, rawContent: "Remote", revision: "second" })} />
+				<DocumentationDetail docs={[doc]} onRefreshData={async () => {}} />
+			</>;
+		}
+		const router = createMemoryRouter([{ path: "/documentation/:id", element: <Page /> }], {
+			initialEntries: ["/documentation/1?edit=true"],
+		});
+		await render(<ThemeProvider><RouterProvider router={router} /></ThemeProvider>);
+		await act(async () => setNativeInputValue(container.querySelector("textarea")!, "Local"));
+		await act(async () => container.querySelector<HTMLButtonElement>("#refresh-list")!.click());
+		expect(container.querySelector("textarea")?.value).toBe("Local");
+		expect(container.textContent).toContain("A newer version of this document is available.");
+		expect(Array.from(container.querySelectorAll("button")).find(b => b.textContent === "Save")?.disabled).toBe(true);
+		expect(fetchDoc).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a document draft on conflicts and failed reloads and guards navigation", async () => {
+		const container = setup("zh-CN");
+		const record: BacklogDocument = {
+			id: "doc-1", title: "Guide", type: "guide", rawContent: "Initial", createdDate: "2026-11-01", revision: "first",
+		};
+		const fetchDoc = spyOn(apiClient, "fetchDoc").mockResolvedValue(record);
+		const update = spyOn(apiClient, "updateDoc").mockRejectedValue(new ApiError("Changed", 409, "", { code: "DOCUMENT_CHANGED" }));
+		const confirm = spyOn(window, "confirm").mockReturnValue(false);
+		mocks.push(fetchDoc, update, confirm);
+		const router = createMemoryRouter([
+			{ path: "/documentation/:id", element: <DocumentationDetail docs={[record]} onRefreshData={async () => {}} /> },
+			{ path: "/", element: <div>Home</div> },
+		], { initialEntries: ["/", "/documentation/1?edit=true"] });
+		await render(<ThemeProvider><RouterProvider router={router} /></ThemeProvider>);
+		const button = (label: string) => Array.from(container.querySelectorAll("button")).find(b => b.textContent === label)!;
+		const click = async (label: string) => act(async () => button(label).click());
+		const editor = () => container.querySelector("textarea")!;
+		const unload = () => window.dispatchEvent(new window.Event("beforeunload", { cancelable: true }));
+		expect(unload()).toBe(true);
+		await act(async () => setNativeInputValue(editor(), "Local"));
+		expect(unload()).toBe(false);
+		await act(async () => router.navigate(-1));
+		expect(confirm).toHaveBeenCalledTimes(1);
+		await click("取消");
+		expect(confirm).toHaveBeenCalledTimes(2);
+		await click("保存");
+		expect(update.mock.calls[0]?.[0]).toMatchObject({ id: "doc-1", content: "Local", expectedRevision: "first" });
+		expect(container.textContent).toContain("此文档已有新版本");
+		expect(button("保存").disabled).toBe(true);
+		fetchDoc.mockRejectedValueOnce(new Error("Offline"));
+		await click("刷新并放弃本地更改");
+		expect(editor().value).toBe("Local");
+		fetchDoc.mockResolvedValue({ ...record, revision: "second", rawContent: "Remote" });
+		await click("刷新并放弃本地更改");
+		expect(editor().value).toBe("Remote");
+		expect(unload()).toBe(true);
+		await act(async () => setNativeInputValue(editor(), "Revised"));
+		await click("保存");
+		expect(update.mock.calls[1]?.[0].expectedRevision).toBe("second");
 	});
 
 	it("translates task chrome and native confirmations while preserving task values", async () => {
@@ -504,7 +569,13 @@ describe("Web language preference", () => {
 			expect(container.querySelector("#task-title-error")).toBeNull();
 			expect(input.getAttribute("aria-invalid")).toBe("false");
 			await act(async () => input.blur());
-			expect(update).toHaveBeenCalledWith(task.id, { title: "Corrected title" });
+			if (edit) {
+				// A title blur must not bypass the stale editor's disabled Save action.
+				expect(update).not.toHaveBeenCalled();
+				expect(container.textContent).toContain("此任务已有新版本");
+			} else {
+				expect(update).toHaveBeenCalledWith(task.id, { title: "Corrected title" });
+			}
 		});
 
 		it.each(["status", "priority", "failed status"])(
