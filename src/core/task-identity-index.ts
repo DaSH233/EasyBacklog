@@ -1,8 +1,9 @@
 import { isAbsolute, relative } from "node:path";
 import { ARCHIVED_TASK_DIRECTORIES } from "../constants/index.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { Task } from "../types/index.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-path.ts";
-import { compareTaskIds } from "../utils/task-sorting.ts";
+import { sortByTaskId } from "../utils/task-sorting.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import type { TaskDirectoryType } from "./cross-branch-tasks.ts";
 
@@ -109,6 +110,7 @@ function stateRank(type: TaskDirectoryType): number {
 }
 
 function selectLifecycleRecord(records: TaskIdentityRecord[]): TaskIdentityRecord | undefined {
+	if (records.length === 1) return records[0];
 	const workingTasks = records.filter((record) => record.workingCopy && record.type === "task");
 	if (workingTasks.length > 0) {
 		return [...workingTasks].sort((left, right) => recordKey(left).localeCompare(recordKey(right)))[0];
@@ -132,15 +134,17 @@ function selectTaskRecord(
 	statuses: string[],
 	strategy: "most_recent" | "most_progressed",
 ): TaskIdentityRecord | undefined {
+	if (records.length === 1) return records[0];
 	const candidates = records.filter((record) => record.task);
 	return [...candidates].sort((left, right) => {
+		if (strategy === "most_progressed") {
+			const leftRank = Math.max(0, statuses.indexOf(left.task?.status.trim().toLowerCase() ?? ""));
+			const rightRank = Math.max(0, statuses.indexOf(right.task?.status.trim().toLowerCase() ?? ""));
+			if (leftRank !== rightRank) return rightRank - leftRank;
+		}
+		// Equal statuses keep the editable working copy; branch-only ties use time.
 		if (Boolean(left.workingCopy) !== Boolean(right.workingCopy)) {
 			return left.workingCopy ? -1 : 1;
-		}
-		if (strategy === "most_progressed") {
-			const leftRank = Math.max(0, statuses.indexOf(left.task?.status ?? ""));
-			const rightRank = Math.max(0, statuses.indexOf(right.task?.status ?? ""));
-			if (leftRank !== rightRank) return rightRank - leftRank;
 		}
 		const timeDifference = right.lastModified.getTime() - left.lastModified.getTime();
 		if (timeDifference !== 0) return timeDifference;
@@ -164,6 +168,7 @@ export class TaskIdentityIndex {
 		private readonly resolutionStrategy: "most_recent" | "most_progressed",
 	) {
 		this.records = records.slice();
+		this.statuses = statuses.map((status) => status.trim().toLowerCase());
 		for (const record of this.records) {
 			const canonicalId = canonicalTaskId(record.id);
 			const path = normalizeRecordPath(record, context);
@@ -246,11 +251,14 @@ export class TaskIdentityIndex {
 	}
 
 	getTasks(includeArchived = false): Task[] {
-		const tasks: Task[] = [];
 		// Task ids are hierarchical numbers, so the shared comparator decides their order here.
 		// Comparing them as strings puts task-1.10 before task-1.2 for every consumer that
 		// renders this corpus without re-sorting it, which is what the board's task list does.
-		const groups = [...this.groups.values()].sort((left, right) => compareTaskIds(left.id, right.id));
+		return this.tasksForGroups(sortByTaskId([...this.groups.values()]), includeArchived);
+	}
+
+	private tasksForGroups(groups: TaskIdentityGroup[], includeArchived: boolean): Task[] {
+		const tasks: Task[] = [];
 		for (const group of groups) {
 			const identities = [...group.identities.values()].sort((left, right) => left.path.localeCompare(right.path));
 			for (const identity of identities) {
@@ -276,8 +284,8 @@ export class TaskIdentityIndex {
 		const group = groups[0] as TaskIdentityGroup;
 		const candidates = this.ambiguousCandidates(group);
 		if (candidates.length > 0) return { status: "ambiguous", candidates };
-		const tasks = this.getTasks(true).filter((task) => taskIdsEqual(task.id, taskId));
-		return tasks[0] ? { status: "found", task: tasks[0] } : { status: "not-found" };
+		const tasks = this.tasksForGroups(groups, true).filter((task) => taskIdsEqual(task.id, taskId));
+		return tasks[0] ? { status: "found", task: taskWithDetails(tasks[0]) } : { status: "not-found" };
 	}
 
 	/**
@@ -296,7 +304,7 @@ export class TaskIdentityIndex {
 			.filter((record) => record.workingCopy && record.task)
 			.sort((left, right) => recordKey(left).localeCompare(recordKey(right)));
 		const active = workingRecords.find((record) => record.type === "task")?.task;
-		if (active) return { status: "found", task: { ...active, source: "local" } };
+		if (active) return { status: "found", task: { ...taskWithDetails(active), source: "local" } };
 		const archived = workingRecords.find((record) => record.type === "archived")?.task;
 		return archived ? { status: "archived", taskId: archived.id } : { status: "not-found" };
 	}

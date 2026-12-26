@@ -89,6 +89,27 @@ describe("FileSystem task parse cache", () => {
 		}
 	});
 
+	it("defers sections for list reads and expands details from the same cached revision", async () => {
+		const filepath = join(filesystem.tasksDir, "task-1 - Summary.md");
+		await Bun.write(filepath, serializeTask(task("TASK-1", "Summary")));
+		const parseSpy = spyOn(markdownParser, "parseTask");
+		try {
+			const [row] = await filesystem.listTasks({ summary: true });
+			expect(row?.bodyDeferred).toBe(true);
+			expect(row?.description).toBeUndefined();
+			expect(row?.comments).toBeUndefined();
+			expect(row?.acceptanceCriteriaItems).toBeUndefined();
+			const [detail] = await filesystem.listTasks();
+			expect(detail?.revision).toBe(row?.revision);
+			expect(detail?.description).toBe("Cached task");
+			expect(detail?.comments?.[0]?.body).toBe("Keep the cached value isolated");
+			expect(detail?.acceptanceCriteriaItems?.[0]?.text).toBe("Stay independent");
+			expect(parseSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			parseSpy.mockRestore();
+		}
+	});
+
 	it("reparses an exact-content change even when size and timestamps are unchanged", async () => {
 		const original = serializeTask(task("TASK-1", "Alpha"));
 		const replacement = serializeTask(task("TASK-1", "Bravo"));

@@ -1282,7 +1282,7 @@ export class Core {
 			};
 
 			if (!includeCrossBranch) {
-				const localTasks = await filesystem.listTasks();
+				const localTasks = await filesystem.listTasks({ summary: true });
 				if (projectChanged()) continue;
 				const tasks = trimmedQuery ? createTaskSearchIndex(localTasks).search({ query: trimmedQuery }) : localTasks;
 				const filteredTasks = await applyFiltersAndLimit(tasks);
@@ -1398,7 +1398,7 @@ export class Core {
 				continue;
 			if (!task) return null;
 
-			const tasks = localTasks ?? (await filesystem.listTasks());
+			const tasks = localTasks ?? (await filesystem.listTasks({ summary: true }));
 			if (generation !== this.projectGeneration || filesystem !== this.fs || backlogRoot !== filesystem.backlogDir)
 				continue;
 			return attachSubtaskSummaries(task, tasks);
@@ -1417,8 +1417,8 @@ export class Core {
 			const filesystem = this.fs;
 			const backlogRoot = filesystem.backlogDir;
 			const [localTasks, archivedTasks, config] = await Promise.all([
-				suppliedActiveTasks ? Promise.resolve(suppliedActiveTasks) : filesystem.listTasks(),
-				filesystem.listArchivedTasks(),
+				suppliedActiveTasks ? Promise.resolve(suppliedActiveTasks) : filesystem.listTasks({ summary: true }),
+				filesystem.listArchivedTasks({ summary: true }),
 				filesystem.loadConfig(),
 			]);
 			if (this.fs !== filesystem || backlogRoot !== filesystem.backlogDir) {
@@ -1527,30 +1527,27 @@ export class Core {
 	 * the message names each file by its path from the project root.
 	 */
 	async getDocument(documentId: string): Promise<Document | null> {
+		const unreadable: string[] = [];
 		const [documents, archivedDocuments] = await Promise.all([
-			this.fs.listDocuments(),
-			this.fs.listArchivedDocuments(),
+			this.fs.listDocuments(unreadable),
+			this.fs.listArchivedDocuments(unreadable),
 		]);
-		return findDocumentById([...documents, ...archivedDocuments], documentId, (document) =>
+		const found = findDocumentById([...documents, ...archivedDocuments], documentId, (document) =>
 			this.fs.documentProjectPath(document),
 		);
+		if (!found && unreadable.length) {
+			// IDs come from frontmatter. A failed scan cannot establish that an ID is missing.
+			throw new Error(`Unable to read documentation: ${unreadable.map((path) => path || ".").join(", ")}`);
+		}
+		return found;
 	}
 
-	/**
-	 * What `backlog doc view` prints and the interactive viewer shows for a document: its file as it
-	 * is stored and, for an archived document, {@link ARCHIVED_DOCUMENT_NOTICE} on a line above it.
-	 * Null when no document claims the ID or its file cannot be read.
-	 */
+	/** Show the stored file with a notice above archived documents. */
 	async getDocumentViewText(documentId: string): Promise<string | null> {
 		const document = await this.getDocument(documentId);
 		if (!document) return null;
 
-		let content: string;
-		try {
-			content = await Bun.file(this.fs.documentFilePath(document)).text();
-		} catch {
-			return null;
-		}
+		const content = await Bun.file(this.fs.documentFilePath(document)).text();
 		return document.archived ? `${ARCHIVED_DOCUMENT_NOTICE}\n\n${content}` : content;
 	}
 
@@ -4583,7 +4580,7 @@ export class Core {
 		filesystem = this.fs,
 		git = this.git,
 	): Promise<Array<Task & { lastModified?: Date; branch?: string }>> {
-		const tasks = await filesystem.listTasks();
+		const tasks = await filesystem.listTasks({ summary: true });
 		return await Promise.all(
 			tasks.map(async (task) => {
 				const filePath = task.filePath ?? (await getTaskPath(task.id, { filesystem }));
@@ -5001,7 +4998,7 @@ export class Core {
 		// Load local filesystem tasks first (needed for optimization)
 		const [localTasks, archivedTasks] = await Promise.all([
 			this.listTasksWithMetadata(false, filesystem, git),
-			filesystem.listArchivedTasks(),
+			filesystem.listArchivedTasks({ summary: true }),
 		]);
 		if (projectChanged()) return await retryForCurrentProject();
 

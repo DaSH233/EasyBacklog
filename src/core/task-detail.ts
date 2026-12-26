@@ -1,3 +1,4 @@
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { Task } from "../types/index.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
@@ -35,7 +36,7 @@ export async function loadTaskCorpus(
 ): Promise<TaskCorpus> {
 	const [workingCopyTasks, archivedTasks, config] = await Promise.all([
 		core.queryTasks({ includeCrossBranch: false }),
-		core.filesystem.listArchivedTasks(),
+		core.filesystem.listArchivedTasks({ summary: true }),
 		core.filesystem.loadConfig(),
 	]);
 	const statuses = config?.statuses;
@@ -95,7 +96,7 @@ export type TaskDetail = Task & { dependencyGraph: DependencyGraph; readiness: T
  */
 export function toTaskDetail(task: Task, corpus: TaskCorpus): TaskDetail {
 	return {
-		...task,
+		...taskWithDetails(task),
 		dependencyGraph: buildDependencyGraph(task, corpus),
 		readiness: getTaskReadiness(task, createReadinessGraph(corpus)),
 	};

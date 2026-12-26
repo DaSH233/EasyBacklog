@@ -485,7 +485,7 @@ export class ApiClient {
 	async fetchDocs(): Promise<Document[]> {
 		const response = await fetch(`${API_BASE}/docs`);
 		if (!response.ok) {
-			throw new Error("Failed to fetch documentation");
+			throw await toApiError(response, "Failed to fetch documentation");
 		}
 		return response.json();
 	}

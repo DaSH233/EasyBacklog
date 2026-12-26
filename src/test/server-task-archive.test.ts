@@ -57,7 +57,10 @@ describe("Web task archive", () => {
 		const archived = (await (await handlers.handleListArchivedTasks()).json()) as Task[];
 		expect(archived).toHaveLength(1);
 		expect(archived[0]?.source).toBe("archived");
-		const before = await readFile(archived[0]?.filePath as string, "utf8");
+		expect(archived[0]?.filePath).toBeUndefined();
+		expect(archived[0]?.rawContent).toBeUndefined();
+		const [stored] = await core.filesystem.listArchivedTasks();
+		const before = await readFile(stored?.filePath as string, "utf8");
 		expect((await handlers.handleRestoreTask("TASK-1")).status).toBe(200);
 		expect(await (await handlers.handleListArchivedTasks()).json()).toEqual([]);
 		const tasks = await core.filesystem.listTasks();

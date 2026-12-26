@@ -27,7 +27,8 @@ import { ApiError, apiClient, readMovedFailureState } from './lib/api';
 import type { TaskDetail } from '../core/task-detail';
 import type { DuplicateRepairPlan } from '../core/duplicate-task-repair';
 import { isValidTaskId } from '../utils/task-id';
-import { useHealthCheckContext } from './contexts/HealthCheckContext';
+import { useBrowserConnection } from './hooks/useBrowserConnection';
+import { HealthIndicator, HealthSuccessToast } from './components/HealthIndicator';
 import { getWebVersion } from './utils/version';
 import { buildMilestoneAliasMap, canonicalizeMilestoneValue as canonicalizeMilestone, collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from '../core/milestones';
 import { getProjectValues } from '../utils/project-config';
@@ -106,7 +107,7 @@ function AppContent() {
         id,
         isDraft: options.isDraft ?? false,
         fromRoute: options.fromRoute ?? false,
-        value: options.record ?? null,
+        value: options.record?.rowSummary ? null : options.record ?? null,
       });
     },
     [],
@@ -149,8 +150,6 @@ function AppContent() {
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [duplicateRepairPlan, setDuplicateRepairPlan] = useState<DuplicateRepairPlan | null>(null);
   
-  const { isOnline } = useHealthCheckContext();
-  const previousOnlineRef = useRef<boolean | null>(null);
   const hasBeenRunningRef = useRef(false);
   const loadAllDataRequestRef = useRef(0);
   const hasLoadedDataRef = useRef(false);
@@ -347,13 +346,6 @@ function AppContent() {
     }
   }, [loadAllData, isInitialized]);
 
-  // Reload data when connection is restored
-  React.useEffect(() => {
-    if (isOnline && previousOnlineRef.current === false) {
-      void loadAllData();
-    }
-  }, [isOnline, loadAllData]);
-
   // Update document title when project name changes
   React.useEffect(() => {
     if (projectName) {
@@ -369,23 +361,11 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Show success toast when connection is restored
   useEffect(() => {
-    // Only show toast if:
-    // 1. We went from offline to online AND
-    // 2. We've been running for a while (not initial page load)
-    if (isOnline && previousOnlineRef.current === false && hasBeenRunningRef.current) {
-      setShowSuccessToast(true);
-      // Auto-dismiss after 4 seconds
-      const timer = setTimeout(() => {
-        setShowSuccessToast(false);
-      }, 4000);
-      return () => clearTimeout(timer);
-    }
-    
-    // Update the ref for next time
-    previousOnlineRef.current = isOnline;
-  }, [isOnline]);
+    if (!showSuccessToast) return;
+    const timer = setTimeout(() => setShowSuccessToast(false), 4000);
+    return () => clearTimeout(timer);
+  }, [showSuccessToast]);
 
   const handleNewTask = () => {
     setModal({ kind: 'create', isDraft: false });
@@ -426,7 +406,6 @@ function AppContent() {
       // Pages without a task route (milestones, statistics) open the modal directly, so they must
       // read the detail themselves. Otherwise they would show the compact list record, silently
       // without its dependency graph, while the board and the task list show the full detail.
-      // Opened with the list record; the detail reader below upgrades it in place.
       openTaskModal(task);
       return;
     }
@@ -612,7 +591,6 @@ function AppContent() {
   const reportDetailReadFailure = useCallback(
     (taskId: string, error: unknown, fromRoute: boolean) => {
       clearTaskModal();
-      if (!fromRoute || !routeBasePath) return;
       const message =
         error instanceof ApiError && error.status === 409
           ? t("Task \"{0}\" is ambiguous. Repair duplicate task IDs before opening this link.", { "0": taskId })
@@ -621,12 +599,13 @@ function AppContent() {
             : error instanceof ApiError && error.status === 404
               ? t("Task \"{0}\" was not found.", { "0": taskId })
               : t("Task \"{0}\" could not be opened. Try again.", { "0": taskId });
-      navigate(`${routeBasePath}${location.search}`, {
+      const path = fromRoute && routeBasePath ? routeBasePath : location.pathname;
+      navigate(`${path}${location.search}`, {
         replace: true,
         state: { taskRouteError: message } satisfies TaskRouteNavigationState,
       });
     },
-    [clearTaskModal, location.search, navigate, routeBasePath, t],
+    [clearTaskModal, location.pathname, location.search, navigate, routeBasePath, t],
   );
   const reportDetailReadFailureRef = useRef(reportDetailReadFailure);
   useEffect(() => {
@@ -675,52 +654,45 @@ function AppContent() {
     };
   }, [detailSession, detailId, dataVersion]);
 
-  useEffect(() => {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${protocol}//${window.location.host}`);
-	let disposed = false;
-    ws.onmessage = (event) => {
-	  const loadingState = parseBrowserLoadingState(event.data);
-	  if (loadingState?.type === 'loading') {
-		if (pendingDataRequestRef.current === null) protocolOnlyLoadingRef.current = true;
-		// Once content is on screen it stays interactive; the header indexing
-		// indicator (driven by loadingMessage) is the only loading signal. A new
-		// loading attempt always clears a stale terminal error, so a passive
-		// client shows its cached content instead of the obsolete failure.
-		if (!hasLoadedDataRef.current) setIsLoading(true);
-		applyLoadError(null);
-		setLoadingMessage(loadingState.message);
-	  } else if (loadingState?.type === 'loaded') {
-		const shouldRefresh = protocolOnlyLoadingRef.current && pendingDataRequestRef.current === null;
-		protocolOnlyLoadingRef.current = false;
-		setLoadingMessage(null);
-		// Indexing can surface cross-branch data (including duplicate findings)
-		// that an incremental reconcile would miss, so reload everything.
-		if (shouldRefresh) void fullRefreshData();
-	  } else if (loadingState?.type === 'error') {
-		protocolOnlyLoadingRef.current = false;
-		setIsLoading(false);
-		setLoadingMessage(null);
-		applyLoadError(new Error(loadingState.message));
-      } else if (event.data === "tasks-updated") {
+  const { isOnline, retry } = useBrowserConnection({
+    onMessage(data) {
+      const loadingState = parseBrowserLoadingState(data);
+      if (loadingState?.type === 'loading') {
+        if (pendingDataRequestRef.current === null) protocolOnlyLoadingRef.current = true;
+        // Keep existing content interactive while indexing and clear any previous error.
+        if (!hasLoadedDataRef.current) setIsLoading(true);
+        applyLoadError(null);
+        setLoadingMessage(loadingState.message);
+      } else if (loadingState?.type === 'loaded') {
+        const shouldRefresh = protocolOnlyLoadingRef.current && pendingDataRequestRef.current === null;
+        protocolOnlyLoadingRef.current = false;
+        setLoadingMessage(null);
+        // Indexing can surface cross-branch data, including duplicate findings.
+        if (shouldRefresh) void fullRefreshData();
+      } else if (loadingState?.type === 'error') {
+        protocolOnlyLoadingRef.current = false;
+        setIsLoading(false);
+        setLoadingMessage(null);
+        applyLoadError(new Error(loadingState.message));
+      } else if (data === "tasks-updated") {
         void refreshData();
-      } else if (event.data === "milestones-updated") {
+      } else if (data === "milestones-updated") {
         void refreshMilestoneData();
-      } else if (event.data === "config-updated") {
-        // Reload statuses when config changes
-        loadAllData();
+      } else if (data === "config-updated") {
+        void loadAllData();
       }
-    };
-	ws.onclose = () => {
-		if (disposed || !protocolOnlyLoadingRef.current || pendingDataRequestRef.current !== null) return;
-		protocolOnlyLoadingRef.current = false;
-		void fullRefreshData();
-	};
-	return () => {
-		disposed = true;
-		ws.close();
-	};
-  }, [refreshData, refreshMilestoneData, fullRefreshData, loadAllData, applyLoadError]);
+    },
+    onDisconnect() {
+      setShowSuccessToast(false);
+      if (!protocolOnlyLoadingRef.current || pendingDataRequestRef.current !== null) return;
+      protocolOnlyLoadingRef.current = false;
+      void fullRefreshData();
+    },
+    onReconnect() {
+      void fullRefreshData();
+      if (hasBeenRunningRef.current) setShowSuccessToast(true);
+    },
+  });
 
   const handleSubmitTask = async (taskData: Partial<Task>) => {
     // Don't catch errors here - let TaskDetailsModal handle them
@@ -849,14 +821,14 @@ function AppContent() {
   return (
     <ThemeProvider>
       <TaskIdIndexProvider tasks={tasks} docs={docs}>
+      {!isOnline && <HealthIndicator retry={retry} />}
+      {showSuccessToast && <HealthSuccessToast onDismiss={() => setShowSuccessToast(false)} />}
       <Routes>
             <Route
             path="/"
             element={
-              <Layout dataVersion={dataVersion}
+              <Layout dataVersion={dataVersion} statuses={statuses}
                 projectName={projectName}
-                showSuccessToast={showSuccessToast}
-                onDismissToast={() => setShowSuccessToast(false)}
                 tasks={tasks}
                 docs={docs}
                 isLoading={isLoading}
@@ -901,6 +873,7 @@ function AppContent() {
               path="milestones"
               element={
               <MilestonesPage
+                dataVersion={dataVersion}
                 tasks={tasks}
                 statuses={statuses}
                 milestoneEntities={milestoneEntities}
@@ -915,8 +888,8 @@ function AppContent() {
             <Route path="documentation" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
             <Route path="documentation/:id" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
             <Route path="documentation/:id/:title" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
-            <Route path="archive" element={<ArchivePage dateFormat={config?.dateFormat} availablePriorities={config?.priorities} onRefreshData={refreshData} onOpenTask={handleEditTask} />} />
-            <Route path="statistics" element={<Statistics tasks={tasks} isLoading={isLoading} onEditTask={handleEditTask} projectName={projectName} dateFormat={config?.dateFormat} />} />
+            <Route path="archive" element={<ArchivePage statuses={statuses} dateFormat={config?.dateFormat} availablePriorities={config?.priorities} onRefreshData={refreshData} onOpenTask={handleEditTask} />} />
+            <Route path="statistics" element={<Statistics statuses={statuses} tasks={tasks} isLoading={isLoading} onEditTask={handleEditTask} projectName={projectName} dateFormat={config?.dateFormat} />} />
             <Route path="settings" element={<Settings />} />
           </Route>
       </Routes>

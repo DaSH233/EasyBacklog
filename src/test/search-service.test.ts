@@ -67,6 +67,17 @@ describe("SearchService", () => {
 		expect(docResult?.document.id).toBe("doc-1");
 	});
 
+	it("does not expand task bodies until a text query needs the index", async () => {
+		await filesystem.saveTask(baseTask);
+		await search.ensureInitialized();
+		const rows = search.search({ filters: { status: "In Progress" } }).filter(isTaskResult);
+		expect(rows[0]?.task.bodyDeferred).toBe(true);
+		expect(rows[0]?.task.description).toBeUndefined();
+		expect(search.search({ query: "Implements Fuse" }).filter(isTaskResult)[0]?.task.id).toBe("TASK-1");
+		const detail = store.resolveTaskForRead("task-1");
+		expect(detail.status === "found" && detail.task.description).toBe("Implements Fuse based service");
+	});
+
 	it("applies status and priority filters without running a text query", async () => {
 		const secondTask: Task = {
 			...baseTask,

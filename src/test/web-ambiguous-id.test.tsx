@@ -30,10 +30,10 @@ function setupDom(): HTMLElement {
 	return dom.window.document.getElementById("root") as unknown as HTMLElement;
 }
 
-function respondWithConflict(message: string): void {
+function respondWithError(message: string, status = 409): void {
 	globalThis.fetch = (async () =>
 		new Response(JSON.stringify({ error: message }), {
-			status: 409,
+			status,
 			headers: { "Content-Type": "application/json" },
 		})) as unknown as typeof globalThis.fetch;
 }
@@ -110,9 +110,23 @@ afterEach(() => {
 	globalThis.fetch = originalFetch;
 });
 
-describe("web ambiguous ID handling", () => {
+describe("web document read errors", () => {
+	it("shows the read failure even when the sidebar has a cached copy", async () => {
+		respondWithError("Document folder unavailable", 500);
+		const cached: BacklogDocument = {
+			id: "doc-1", title: "Cached Alpha", type: "other", createdDate: "2026-01-01", rawContent: "Stale body",
+		};
+		const container = await renderRoute(
+			"/documentation/1", "/documentation/:id",
+			<DocumentationDetail docs={[cached]} onRefreshData={async () => {}} />,
+		);
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Document folder unavailable");
+		expect(container.textContent).not.toContain("Stale body");
+		expect(container.textContent).not.toContain("This ID matches more than one file");
+	});
+
 	it("shows the ambiguity instead of the cached document entry", async () => {
-		respondWithConflict(AMBIGUOUS_DOCUMENT_MESSAGE);
+		respondWithError(AMBIGUOUS_DOCUMENT_MESSAGE);
 		const cached: BacklogDocument = {
 			id: "doc-1",
 			title: "Cached Alpha",
@@ -139,7 +153,7 @@ describe("web ambiguous ID handling", () => {
 
 describe("create route after an ambiguity error", () => {
 	it("renders the document create editor instead of the stale notice", async () => {
-		respondWithConflict(AMBIGUOUS_DOCUMENT_MESSAGE);
+		respondWithError(AMBIGUOUS_DOCUMENT_MESSAGE);
 		const cached: BacklogDocument = {
 			id: "doc-1",
 			title: "Cached Alpha",

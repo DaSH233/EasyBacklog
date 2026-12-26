@@ -51,6 +51,25 @@ describe("BacklogServer document endpoints", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("reports failed list and detail reads separately from missing documents", async () => {
+		const base = `http://127.0.0.1:${serverPort}/api/docs`;
+		expect((await fetch(`${base}/doc-999`)).status).toBe(404);
+		const instance = server as unknown as {
+			core: { getDocument: () => Promise<never> };
+			getContentStoreInstance: () => Promise<never>;
+		};
+		const fail = async () => {
+			throw new Error("Cannot read the document folder");
+		};
+		instance.core.getDocument = fail;
+		instance.getContentStoreInstance = fail;
+		for (const path of ["", "/doc-999"]) {
+			const response = await fetch(base + path);
+			expect(response.status).toBe(500);
+			expect(await response.json()).toEqual({ error: "Cannot read the document folder" });
+		}
+	});
+
 	it("creates, lists, views, and moves documents with path metadata", async () => {
 		const created = await fetchJson<Document & { success: boolean }>("/api/docs", {
 			method: "POST",

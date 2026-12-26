@@ -45,6 +45,7 @@ const baseTasks: Task[] = [
 ];
 
 let activeRoot: Root | null = null;
+const originalSearch = apiClient.search;
 const originalUpdateMilestone = apiClient.updateMilestone.bind(apiClient);
 const originalRemoveMilestone = apiClient.removeMilestone.bind(apiClient);
 
@@ -157,6 +158,7 @@ afterEach(() => {
 		});
 		activeRoot = null;
 	}
+	apiClient.search = originalSearch;
 	apiClient.updateMilestone = originalUpdateMilestone;
 	apiClient.removeMilestone = originalRemoveMilestone;
 });
@@ -164,6 +166,24 @@ afterEach(() => {
 describe("Web milestones page search", () => {
 	// The browser renders stored timestamps in the viewer's timezone, so pin one.
 	pinTimeZone("Asia/Tokyo");
+
+	it("searches omitted task bodies on the server and ignores late results", async () => {
+		const rows = baseTasks.map((task) => ({ ...task, rowSummary: { acceptance: null } }));
+		let finish: (() => void) | undefined;
+		apiClient.search = async ({ query } = {}) => {
+			if (query === "older") await new Promise<void>((resolve) => { finish = resolve; });
+			return [{ type: "task", task: rows[query === "older" ? 0 : 1]!, score: 0 }];
+		};
+		const container = renderPage(rows);
+		setSearchValue(container, "older");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		setSearchValue(container, "in the body");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(finish).toBeDefined();
+		await act(async () => { finish?.(); });
+		expect(container.textContent).toContain("Deploy pipeline");
+		expect(container.textContent).not.toContain("Setup authentication flow");
+	});
 
 	it("renders a keyboard-focusable search input near the header", () => {
 		const container = renderPage();

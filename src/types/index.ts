@@ -57,6 +57,10 @@ export interface Task {
 	references?: string[];
 	documentation?: string[];
 	modifiedFiles?: string[];
+	/** Internal list reads keep the Markdown until a detail or text search needs its sections. */
+	readonly bodyDeferred?: boolean;
+	/** Browser rows have no Markdown. Their checklist counts come from the selected revision. */
+	readonly rowSummary?: { acceptance: { checked: number; total: number } | null };
 	readonly rawContent?: string; // Raw markdown content without frontmatter (read-only: do not modify directly)
 	description?: string;
 	implementationPlan?: string;

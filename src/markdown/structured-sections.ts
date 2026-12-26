@@ -1076,6 +1076,7 @@ function updateChecklistContent(
 }
 
 function parseAllChecklistItems(content: string, definition: ChecklistSectionDefinition): AcceptanceCriterion[] {
+	if (!/^- \[[ x]\] /m.test(content)) return [];
 	const marked: AcceptanceCriterion[] = [];
 	const legacy: AcceptanceCriterion[] = [];
 	const src = content.replace(/\r\n/g, "\n");

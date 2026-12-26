@@ -189,7 +189,7 @@ export default function BoardPage({
 	]);
 
 	return (
-		<div className="page-shell transition-colors duration-200">
+		<div className={`page-shell transition-colors duration-200 ${laneMode === "none" ? "md:h-full" : ""}`}>
 			<Board
 				onEditTask={handleEditTask}
 				onNewTask={onNewTask}

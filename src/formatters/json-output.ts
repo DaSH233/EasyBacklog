@@ -1,5 +1,6 @@
 import { isAbsolute, join, relative } from "node:path";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
+import { taskAcceptanceCriteria } from "../markdown/task-body.ts";
 import type { Document, DocumentSearchResult, Task, TaskSearchResult } from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import type { ListPage } from "../utils/list-window.ts";
@@ -115,7 +116,7 @@ function normalizePublicDate(value: string | undefined): string | null {
 }
 
 function toCompactTaskJson(task: Task): CompactTaskJson {
-	const acceptanceCriteria = task.acceptanceCriteriaItems ?? [];
+	const acceptanceCriteria = taskAcceptanceCriteria(task);
 	return {
 		id: task.id,
 		title: task.title,

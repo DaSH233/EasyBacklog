@@ -11,7 +11,7 @@ Read each guide once per conversation/project/tool version; re-read when any of 
 **IMPORTANT - Always use filters when searching:**
 - Use `task_search` with a keyword and limit (e.g., query="desktop app", limit=10)
 - Use `task_list` with a keyword and limit; filter by configured status only when relevant. Include completed work when checking for an in-scope fix to reopen.
-- Never list all tasks including "Done" status without explicit user request
+- Only the final configured status is finished. List the entire backlog only when the user asks.
 - Use both a keyword and a result limit for discovery; broaden only as needed
 
 When a task ID is already known, read that task directly; do not search or list first. For a new requirement or an unknown ID, search by keyword with a result limit (for example, 10), then read likely matches. Broaden or paginate only if needed. Do not use an unfiltered full list as a routine prerequisite.

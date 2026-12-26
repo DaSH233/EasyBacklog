@@ -1,44 +1,19 @@
 import { useTranslation } from "../contexts/LanguageContext";
-import React, { useMemo, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { apiClient } from "../lib/api";
-import { buildMilestoneBuckets, collectArchivedMilestoneKeys, isDoneStatus, milestoneKey } from "../../core/milestones";
+import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey, summarizeMilestoneTasks } from "../../core/milestones";
 import { type Milestone, type MilestoneBucket, type Task } from "../../types";
 import { createTaskSearchIndex } from "../../utils/task-search";
+import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import MilestoneTaskRow from "./MilestoneTaskRow";
 import Modal from "./Modal";
 import StoredDate from "./StoredDate";
 
 type RemoveTaskHandling = "clear" | "reassign";
 
-const rebuildFilteredBucket = (
-	bucket: MilestoneBucket,
-	filteredTasks: Task[],
-	statuses: string[],
-): MilestoneBucket => {
-	const counts: Record<string, number> = {};
-	for (const status of statuses) {
-		counts[status] = 0;
-	}
-	for (const task of filteredTasks) {
-		const status = task.status ?? "";
-		counts[status] = (counts[status] ?? 0) + 1;
-	}
-
-	const doneCount = filteredTasks.filter((task) => isDoneStatus(task.status)).length;
-	const progress = filteredTasks.length > 0 ? Math.round((doneCount / filteredTasks.length) * 100) : 0;
-
-	return {
-		...bucket,
-		tasks: filteredTasks,
-		statusCounts: counts,
-		total: filteredTasks.length,
-		doneCount,
-		progress,
-	};
-};
-
 interface MilestonesPageProps {
+	dataVersion?: number;
 	tasks: Task[];
 	statuses: string[];
 	milestoneEntities: Milestone[];
@@ -50,6 +25,7 @@ interface MilestonesPageProps {
 
 const MilestonesPage: React.FC<MilestonesPageProps> = ({
 	tasks,
+	dataVersion,
 	statuses,
 	milestoneEntities,
 	archivedMilestones,
@@ -95,6 +71,26 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 	);
 	const searchQueryTrimmed = searchQuery.trim();
 	const isSearchActive = searchQueryTrimmed.length > 0;
+	const searchOnServer = isSearchActive && tasks.some((task) => task.rowSummary);
+	const [searchResult, setSearchResult] = useState<{query: string; ids?: Set<string>; error?: string}>();
+	useEffect(() => {
+		if (!searchOnServer) return;
+		let active = true;
+		const timer = setTimeout(() => {
+			void apiClient.search({ query: searchQueryTrimmed, types: ["task"] }).then(
+				(results) => {
+					if (!active) return;
+					const ids = new Set(results.flatMap((result) => result.type === "task" ? [result.task.id] : []));
+					setSearchResult({ query: searchQueryTrimmed, ids });
+				},
+				(error) => {
+					if (active) setSearchResult({ query: searchQueryTrimmed, error: String(error) });
+				},
+			);
+		}, 150);
+		return () => { active = false; clearTimeout(timer); };
+	}, [searchQueryTrimmed, searchOnServer, dataVersion]);
+	const currentSearch = searchOnServer && searchResult?.query === searchQueryTrimmed ? searchResult : undefined;
 	const defaultExpandedByBucketKey = useMemo(() => {
 		const map: Record<string, boolean> = {};
 		for (const bucket of buckets) {
@@ -107,19 +103,17 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 			return buckets;
 		}
 
-		// The shared task index, so a query means here what it means in the CLI, the TUI, and the
-		// rest of the web. The buckets are already loaded, so this filters them in place.
-		const matchedTaskIds = new Set(
-			createTaskSearchIndex(buckets.flatMap((bucket) => bucket.tasks))
-				.search({ query: searchQueryTrimmed })
-				.map((task) => task.id),
+		// A list row omits the body. Keep showing the buckets while the server searches it.
+		const matchedTaskIds = searchOnServer ? currentSearch?.ids : new Set(
+			createTaskSearchIndex(tasks).search({ query: searchQueryTrimmed }).map((task) => task.id),
 		);
+		if (!matchedTaskIds) return buckets;
 
 		return buckets.map((bucket) => {
 			const filteredTasks = bucket.tasks.filter((task) => matchedTaskIds.has(task.id));
-			return rebuildFilteredBucket(bucket, filteredTasks, statuses);
+			return { ...bucket, tasks: filteredTasks, ...summarizeMilestoneTasks(filteredTasks, statuses) };
 		});
-	}, [buckets, isSearchActive, searchQueryTrimmed, statuses]);
+	}, [buckets, isSearchActive, searchQueryTrimmed, statuses, tasks, currentSearch, searchOnServer]);
 
 	// Separate buckets into categories and sort by ID ascending
 	const { unassignedBucket, activeMilestones, completedMilestones } = useMemo(() => {
@@ -417,7 +411,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 
 	const getStatusBadgeClass = (status?: string | null) => {
 		const normalized = (status ?? "").toLowerCase();
-		if (normalized.includes("done") || normalized.includes("complete")) {
+		if (isTerminalStatus(status, statuses)) {
 			return "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300";
 		}
 		if (normalized.includes("progress")) {
@@ -441,14 +435,14 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 
 	const getStatusDotColor = (status?: string | null) => {
 		const normalized = (status ?? "").toLowerCase();
-		if (normalized.includes("done") || normalized.includes("complete")) return "#10b981";
+		if (isTerminalStatus(status, statuses)) return "#10b981";
 		if (normalized.includes("progress")) return "#3b82f6";
 		return "#6b7280";
 	};
 
 	const getInlineStatusClass = (status: string) => {
 		const normalized = status.toLowerCase();
-		if (normalized.includes("done") || normalized.includes("complete")) return "text-emerald-700 dark:text-emerald-300";
+		if (isTerminalStatus(status, statuses)) return "text-emerald-700 dark:text-emerald-300";
 		if (normalized.includes("progress")) return "text-blue-700 dark:text-blue-300";
 		return "text-gray-600 dark:text-gray-400";
 	};
@@ -456,8 +450,8 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 	const getSortedTasks = (bucketTasks: Task[]) => {
 		return bucketTasks.slice().sort((a, b) => {
 			// Done tasks go to the bottom
-			const aDone = isDoneStatus(a.status);
-			const bDone = isDoneStatus(b.status);
+			const aDone = isTerminalStatus(a.status, statuses);
+			const bDone = isTerminalStatus(b.status, statuses);
 			if (aDone !== bDone) return aDone ? 1 : -1;
 			// Sort by created date descending (newest first)
 			const aDate = a.createdDate ?? "";
@@ -470,7 +464,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 
 	// Render a milestone card (drop target)
 	const renderMilestoneCard = (bucket: MilestoneBucket, isEmpty: boolean) => {
-		const progress = bucket.total > 0 ? Math.round((bucket.doneCount / bucket.total) * 100) : 0;
+		const progress = bucket.progress;
 		const defaultExpanded = defaultExpandedByBucketKey[bucket.key] ?? (bucket.total > 0 && bucket.total <= 8);
 		const isExpanded = expandedBuckets[bucket.key] ?? defaultExpanded;
 		const listId = `milestone-${safeIdSegment(bucket.key)}`;
@@ -620,7 +614,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 										<MilestoneTaskRow
 											key={task.id}
 											task={task}
-											isDone={isDoneStatus(task.status)}
+											isDone={isTerminalStatus(task.status, statuses)}
 											statusBadgeClass={getStatusBadgeClass(task.status)}
 											priorityBadgeClass={getPriorityBadgeClass(task.priority)}
 											onEditTask={onEditTask}
@@ -646,7 +640,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 	const renderUnassignedSection = () => {
 		if (!unassignedBucket || (!isSearchActive && unassignedBucket.total === 0)) return null;
 
-		const sortedActiveTasks = getSortedTasks(unassignedBucket.tasks.filter((task) => !isDoneStatus(task.status)));
+		const sortedActiveTasks = getSortedTasks(unassignedBucket.tasks.filter((task) => !isTerminalStatus(task.status, statuses)));
 		const isExpanded = expandedBuckets["__unassigned"] ?? true;
 		const displayTasks = showAllUnassigned ? sortedActiveTasks : sortedActiveTasks.slice(0, 12);
 		const hasMore = sortedActiveTasks.length > 12;
@@ -699,7 +693,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 												<MilestoneTaskRow
 													key={task.id}
 													task={task}
-													isDone={isDoneStatus(task.status)}
+													isDone={isTerminalStatus(task.status, statuses)}
 													statusBadgeClass={getStatusBadgeClass(task.status)}
 													priorityBadgeClass={getPriorityBadgeClass(task.priority)}
 													onEditTask={onEditTask}
@@ -743,7 +737,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 	};
 
 	const hasSearchMatches = visibleBuckets.some((bucket) => bucket.total > 0);
-	const showSearchNoMatchHint = isSearchActive && !hasSearchMatches;
+	const showSearchNoMatchHint = isSearchActive && (!searchOnServer || currentSearch?.ids) && !hasSearchMatches;
 	const noMilestones = !isSearchActive && activeMilestones.length === 0 && completedMilestones.length === 0;
 	const canReassignRemovedMilestone = removeReassignOptions.length > 0;
 
@@ -808,6 +802,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 				</div>
 			</div>
 
+			{currentSearch?.error && <p role="alert" className="text-red-600 dark:text-red-400">{currentSearch.error}</p>}
 			{/* Search no-match hint */}
 			{showSearchNoMatchHint && (
 				<div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-4 py-3">

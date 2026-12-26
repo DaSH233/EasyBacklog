@@ -5,7 +5,7 @@ import { apiClient, type ReorderTaskPayload } from '../lib/api';
 import { buildLanes, DEFAULT_LANE_KEY, groupTasksByLaneAndStatus, type LaneMode, sortTasksForStatus } from '../lib/lanes';
 import { collectAvailableLabels, labelsToLower } from '../../utils/label-filter';
 import { buildMilestoneAliasMap, canonicalizeMilestoneValue, collectArchivedMilestoneKeys, milestoneKey } from '../../core/milestones';
-import { getTerminalStatus } from '../../utils/terminal-status';
+import { createStatusResolver, getTerminalStatus } from '../../utils/terminal-status';
 import { getPriorityOptions, normalizePriorityValue } from '../../utils/priority-config';
 import { getProjectValues, matchesProjectFilter } from '../../utils/project-config';
 import { getTaskTypeValues, matchesTaskTypeFilter } from '../../utils/task-type-config';
@@ -99,6 +99,7 @@ const Board: React.FC<BoardProps> = ({
   const [cleanupSuccessMessage, setCleanupSuccessMessage] = useState<string | null>(null);
   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({});
   const terminalStatus = getTerminalStatus(statuses);
+  const resolveStatus = useMemo(() => createStatusResolver(statuses), [statuses]);
   const priorityOptions = useMemo(
     () => [{ label: t('All priorities'), value: '' }, ...getPriorityOptions(availablePriorities)],
     [availablePriorities, t]
@@ -239,7 +240,7 @@ const Board: React.FC<BoardProps> = ({
     // the cards happened to be clicked. Unresolvable IDs stay in the request so the server can
     // report them per task.
     const orderedTasks = statuses.flatMap((status) =>
-      sortTasksForStatus(selectedTasks.filter((task) => task.status === status), status)
+      sortTasksForStatus(selectedTasks.filter((task) => resolveStatus(task.status) === status), status, statuses)
     );
     const orderedIds = new Set(orderedTasks.map((task) => task.id));
     const taskIds = [
@@ -253,7 +254,7 @@ const Board: React.FC<BoardProps> = ({
       selectedTasks.length === taskIds.length &&
       selectedTasks.every(
         (task) =>
-          task.status === targetStatus &&
+          resolveStatus(task.status) === targetStatus &&
           (targetMilestone === undefined ||
             canonicalizeMilestone(task.milestone) === canonicalizeMilestone(targetMilestone))
       );
@@ -391,22 +392,10 @@ const Board: React.FC<BoardProps> = ({
     return count;
   };
 
-  const countDoneTasksInLane = (laneKey: string): number => {
-    const statusMap = laneMetadataTasksByLane.get(laneKey);
-    if (!statusMap) return 0;
-    let count = 0;
-    for (const [status, taskList] of statusMap) {
-      if (status.toLowerCase().includes('done') || status.toLowerCase().includes('complete')) {
-        count += taskList.length;
-      }
-    }
-    return count;
-  };
-
   const getLaneProgress = (laneKey: string): number => {
     const total = laneTaskCount(laneKey);
-    if (total === 0) return 0;
-    const done = countDoneTasksInLane(laneKey);
+    if (total === 0 || !terminalStatus) return 0;
+    const done = laneMetadataTasksByLane.get(laneKey)?.get(terminalStatus)?.length ?? 0;
     return Math.round((done / total) * 100);
   };
 
@@ -530,7 +519,7 @@ const Board: React.FC<BoardProps> = ({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape already clears the selection for keyboard users.
     <div
-      className="w-full"
+      className={`w-full ${laneMode === 'none' ? 'md:flex md:h-full md:flex-col' : ''}`}
       onClick={(event) => {
         if (selectedTaskIds.length > 0 && event.target === event.currentTarget) clearSelection();
       }}
@@ -540,7 +529,7 @@ const Board: React.FC<BoardProps> = ({
           {t(updateError)}
         </div>
       )}
-      <div className="mb-6 space-y-3">
+      <div className="mb-6 shrink-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 transition-colors duration-200">{t("Kanban Board")}</h2>
           <button
@@ -746,6 +735,7 @@ const Board: React.FC<BoardProps> = ({
                         <div key={`${lane.key}-${status}`} className="min-w-0">
                           <TaskColumn
                             title={status}
+                            isTerminal={status === terminalStatus}
                             tasks={getTasksForLane(lane.key, status)}
                             onTaskUpdate={handleTaskUpdate}
                             onEditTask={onEditTask}
@@ -773,12 +763,13 @@ const Board: React.FC<BoardProps> = ({
           })}
         </div>
       ) : (
-        <div className="overflow-x-auto pb-2">
-          <div className="flex flex-row flex-nowrap gap-4 w-full">
+        <div className="overflow-x-auto pb-2 md:flex-1 md:min-h-64">
+          <div className="flex flex-row flex-nowrap gap-4 w-full md:h-full">
             {visibleStatuses.map((status) => (
               <div key={status} className="flex-1 min-w-[16rem]">
                 <TaskColumn
                   title={status}
+                  isTerminal={status === terminalStatus}
                   tasks={getTasksForLane(DEFAULT_LANE_KEY, status)}
                   onTaskUpdate={handleTaskUpdate}
                   onEditTask={onEditTask}
@@ -786,6 +777,7 @@ const Board: React.FC<BoardProps> = ({
                   dragSourceStatus={dragSourceStatus}
                   dragSourceLane={dragSourceLane}
                   laneId={DEFAULT_LANE_KEY}
+                  scrollCards
                   priorityOrder={availablePriorities}
                   availableTypes={typeOptions}
                   availableProjects={projectOptions}

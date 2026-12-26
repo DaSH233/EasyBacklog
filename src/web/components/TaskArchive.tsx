@@ -11,9 +11,11 @@ export default function TaskArchive({
 	onOpenTask,
 	dateFormat,
 	availablePriorities,
+	statuses,
 }: {
 	dateFormat?: string;
 	availablePriorities?: string[];
+	statuses?: string[];
 	onRefreshData: () => Promise<void>;
 	onOpenTask: (task: Task) => void;
 }) {
@@ -194,7 +196,7 @@ export default function TaskArchive({
 											</td>
 											<td className="px-3 py-2.5">
 												<span
-													className={`inline-flex rounded-circle px-2 py-0.5 text-[11px] font-medium ${getStatusColor(task.status)}`}
+													className={`inline-flex rounded-circle px-2 py-0.5 text-[11px] font-medium ${getStatusColor(task.status, statuses)}`}
 												>
 													{t(task.status)}
 												</span>

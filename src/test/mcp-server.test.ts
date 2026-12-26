@@ -167,7 +167,7 @@ describe("McpServer bootstrap", () => {
 		TEST_DIR = createUniqueTestDir("mcp-server-guides");
 
 		expect(MCP_TASK_EXECUTION_GUIDE + MCP_WORKFLOW_REFERENCE).toContain(
-			"Do not check acceptance criteria, write the final summary, or move the task to Done from this guide alone",
+			"Do not check acceptance criteria, write the final summary, or move the task to the configured final status from this guide alone",
 		);
 		expect(MCP_TASK_EXECUTION_GUIDE + MCP_WORKFLOW_REFERENCE).toContain(
 			"verify each acceptance criterion with objective evidence",

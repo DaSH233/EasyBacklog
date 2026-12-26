@@ -1,16 +1,10 @@
-import type { AcceptanceCriterion, Document, Milestone, ParsedMarkdown, Task } from "../types/index.ts";
+import type { Document, Milestone, ParsedMarkdown, Task } from "../types/index.ts";
 import { documentDecisionStatus } from "../utils/document-decision.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getRecordRevision } from "../utils/record-revision.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
-import {
-	AcceptanceCriteriaManager,
-	CommentsManager,
-	DefinitionOfDoneManager,
-	extractStructuredSection,
-	STRUCTURED_SECTION_KEYS,
-} from "./structured-sections.ts";
+import { taskWithDetails } from "./task-body.ts";
 
 function normalizeDate(value: unknown): string {
 	if (!value) return "";
@@ -73,7 +67,7 @@ function isStructuredDependency(value: unknown): boolean {
 	return Array.isArray(value) || Object.prototype.toString.call(value) === "[object Object]";
 }
 
-export function parseTask(content: string): Task {
+export function parseTask(content: string, options: { deferBody?: boolean } = {}): Task {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	const id = String(frontmatter.id || "");
 	const dependencies = frontmatter.dependencies;
@@ -86,18 +80,8 @@ export function parseTask(content: string): Task {
 
 	const priority = normalizePriorityValue(frontmatter.priority ? String(frontmatter.priority) : undefined);
 
-	// Parse structured acceptance criteria (checked/text/index) from all sections
-	const structuredCriteria: AcceptanceCriterion[] = AcceptanceCriteriaManager.parseAllCriteria(rawContent);
-	const structuredDefinitionOfDone: AcceptanceCriterion[] = DefinitionOfDoneManager.parseAllCriteria(rawContent);
-	const comments = CommentsManager.parseAllComments(rawContent);
-
-	// Parse other sections
-	const descriptionSection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.description) || "";
-	const planSection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.implementationPlan) || undefined;
-	const notesSection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.implementationNotes) || undefined;
-	const finalSummarySection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.finalSummary) || undefined;
-
-	return {
+	const summary: Task = {
+		bodyDeferred: true,
 		revision: getRecordRevision(content),
 		id,
 		title: String(frontmatter.title || ""),
@@ -118,13 +102,6 @@ export function parseTask(content: string): Task {
 		documentation: Array.isArray(frontmatter.documentation) ? frontmatter.documentation.map(String) : [],
 		modifiedFiles: Array.isArray(frontmatter.modified_files) ? frontmatter.modified_files.map(String) : [],
 		rawContent,
-		acceptanceCriteriaItems: structuredCriteria,
-		definitionOfDoneItems: structuredDefinitionOfDone,
-		description: descriptionSection,
-		implementationPlan: planSection,
-		implementationNotes: notesSection,
-		comments,
-		finalSummary: finalSummarySection,
 		parentTaskId: frontmatter.parent_task_id ? String(frontmatter.parent_task_id) : undefined,
 		subtasks: Array.isArray(frontmatter.subtasks) ? frontmatter.subtasks.map(String) : undefined,
 		priority,
@@ -133,6 +110,7 @@ export function parseTask(content: string): Task {
 		ordinal: frontmatter.ordinal !== undefined ? Number(frontmatter.ordinal) : undefined,
 		onStatusChange: frontmatter.onStatusChange ? String(frontmatter.onStatusChange) : undefined,
 	};
+	return options.deferBody ? summary : taskWithDetails(summary);
 }
 
 export function parseDocument(content: string): Document {

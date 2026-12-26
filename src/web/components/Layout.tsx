@@ -3,7 +3,6 @@ import { Suspense } from 'react';
 import LoadingSpinner from './LoadingSpinner';
 import SideNavigation from './SideNavigation';
 import Navigation from './Navigation';
-import { HealthIndicator, HealthSuccessToast } from './HealthIndicator';
 import { DuplicateIdWarning } from './DuplicateIdWarning';
 import type { DuplicateRepairPlan } from '../../core/duplicate-task-repair';
 import { type Task, type Document } from '../../types';
@@ -11,8 +10,7 @@ import { type Task, type Document } from '../../types';
 interface LayoutProps {
  dataVersion?: number;
 	projectName: string;
-	showSuccessToast: boolean;
-	onDismissToast: () => void;
+	statuses: string[];
 	tasks: Task[];
 	docs: Document[];
 	isLoading: boolean;
@@ -25,8 +23,7 @@ interface LayoutProps {
 export default function Layout({
  dataVersion,
 	projectName,
-	showSuccessToast,
-	onDismissToast,
+	statuses,
 	tasks,
 	docs,
 	isLoading,
@@ -37,8 +34,8 @@ export default function Layout({
 }: LayoutProps) {
 	return (
 		<div className="h-screen bg-gray-50 dark:bg-gray-900 flex overflow-hidden transition-colors duration-200">
-			<HealthIndicator />
 			<SideNavigation 
+				statuses={statuses}
 				taskCount={tasks.length}
  tasks={tasks}
  dataVersion={dataVersion}
@@ -57,9 +54,6 @@ export default function Layout({
 					</Suspense>
 				</main>
 			</div>
-			{showSuccessToast && (
-				<HealthSuccessToast onDismiss={onDismissToast} />
-			)}
 		</div>
 	);
 }

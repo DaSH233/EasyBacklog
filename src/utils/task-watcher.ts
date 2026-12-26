@@ -1,6 +1,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { Core } from "../core/backlog.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { Task } from "../types/index.ts";
 import { hasAnyPrefix } from "./prefix-config.ts";
 import { extractTaskIdFromFilename, normalizeTaskId, normalizeTaskIdentity, taskIdsEqual } from "./task-path.ts";
@@ -42,7 +43,13 @@ function isUsableTask(task: Task | null, taskId: string): task is Task {
  * tell a real edit from a watcher echo.
  */
 export function taskContentSignature(task: Task): string {
-	const { branch: _branch, filePath: _filePath, lastModified: _lastModified, source: _source, ...content } = task;
+	const {
+		branch: _branch,
+		filePath: _filePath,
+		lastModified: _lastModified,
+		source: _source,
+		...content
+	} = taskWithDetails(task);
 	return JSON.stringify(content);
 }
 

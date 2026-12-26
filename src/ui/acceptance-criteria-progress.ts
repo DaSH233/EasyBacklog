@@ -1,3 +1,4 @@
+import { taskAcceptanceCriteria } from "../markdown/task-body.ts";
 import type { Task } from "../types/index.ts";
 import { wrapStatusColor } from "./status-icon.ts";
 
@@ -34,7 +35,7 @@ function pieGlyph(checked: number, total: number): string {
 
 /** Format a " (ac: checked/total)" suffix for plain and MCP task list lines; empty without criteria. */
 export function formatAcceptanceCriteriaSummarySuffix(task: Task): string {
-	const criteria = task.acceptanceCriteriaItems ?? [];
+	const criteria = taskAcceptanceCriteria(task);
 	if (criteria.length === 0) return "";
 
 	const checked = criteria.filter((criterion) => criterion.checked).length;
@@ -50,7 +51,7 @@ export function formatAcceptanceCriteriaSummarySuffix(task: Task): string {
  * the cell, so callers can embed the result in tag-parsed content without escaping.
  */
 export function formatAcceptanceCriteriaProgress(task: Task): string {
-	const criteria = task.acceptanceCriteriaItems ?? [];
+	const criteria = taskAcceptanceCriteria(task);
 	if (!isInProgress(task.status) || criteria.length === 0) return "";
 
 	const checked = criteria.filter((criterion) => criterion.checked).length;

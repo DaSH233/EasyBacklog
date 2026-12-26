@@ -18,29 +18,14 @@ const EMPTY_TASK_SEARCH_FIELDS: Omit<TaskSearchFields, "title" | "bodyText" | "i
 	modifiedFiles: [],
 };
 
-interface BaseSearchEntity extends TaskSearchFields {
-	readonly type: SearchResultType;
-}
-
-interface TaskSearchEntity extends BaseSearchEntity {
-	readonly type: "task";
-	readonly task: Task;
-}
-
-interface DocumentSearchEntity extends BaseSearchEntity {
-	readonly type: "document";
-	readonly document: Document;
-}
-
-type SearchEntity = TaskSearchEntity | DocumentSearchEntity;
+type SearchEntity = { type: "task"; task: Task } | { type: "document"; document: Document };
+type IndexedEntity = SearchEntity & TaskSearchFields;
 
 export class SearchService {
 	private initialized = false;
 	private initializing: Promise<void> | null = null;
 	private unsubscribe?: () => void;
-	private fuse: Fuse<SearchEntity> | null = null;
-	private tasks: TaskSearchEntity[] = [];
-	private documents: DocumentSearchEntity[] = [];
+	private fuse: Fuse<IndexedEntity> | null = null;
 	private collection: SearchEntity[] = [];
 	private version = 0;
 
@@ -68,8 +53,6 @@ export class SearchService {
 		}
 		this.fuse = null;
 		this.collection = [];
-		this.tasks = [];
-		this.documents = [];
 		this.initialized = false;
 		this.initializing = null;
 	}
@@ -89,12 +72,17 @@ export class SearchService {
 			return this.collectWithoutQuery(allowedTypes, matchesTaskFilters, limit);
 		}
 
-		const fuse = this.fuse;
-		if (!fuse) {
-			return [];
-		}
-
-		const fuseResults = fuse.search(trimmedQuery);
+		// The board and filtered lists do not need the text index. Build it once per
+		// snapshot, only when someone actually searches the bodies.
+		this.fuse ??= new Fuse(
+			this.collection.map((entity): IndexedEntity => {
+				if (entity.type === "task") return { ...entity, ...buildTaskSearchFields(entity.task) };
+				const { id, title, rawContent } = entity.document;
+				return { ...entity, ...EMPTY_TASK_SEARCH_FIELDS, id, title, bodyText: rawContent ?? "" };
+			}),
+			{ ...TASK_SEARCH_FUSE_OPTIONS, includeMatches: true },
+		);
+		const fuseResults = this.fuse.search(trimmedQuery);
 		const results: SearchResult[] = [];
 
 		for (const result of fuseResults) {
@@ -139,34 +127,11 @@ export class SearchService {
 	}
 
 	private applySnapshot(tasks: Task[], documents: Document[]): void {
-		this.tasks = tasks.map((task) => ({
-			...buildTaskSearchFields(task),
-			type: "task",
-			task,
-		}));
-
-		this.documents = documents.map((document) => ({
-			...EMPTY_TASK_SEARCH_FIELDS,
-			id: document.id,
-			type: "document",
-			title: document.title,
-			bodyText: document.rawContent ?? "",
-			document,
-		}));
-
-		this.collection = [...this.tasks, ...this.documents];
-		this.rebuildFuse();
-	}
-
-	private rebuildFuse(): void {
-		if (this.collection.length === 0) {
-			this.fuse = null;
-			return;
-		}
-
-		// Same keys, weights, and threshold as every other task search; only the highlight ranges
-		// this surface reports back to callers are extra.
-		this.fuse = new Fuse(this.collection, { ...TASK_SEARCH_FUSE_OPTIONS, includeMatches: true });
+		this.collection = [
+			...tasks.map((task): SearchEntity => ({ type: "task", task })),
+			...documents.map((document): SearchEntity => ({ type: "document", document })),
+		];
+		this.fuse = null;
 	}
 
 	private collectWithoutQuery(
@@ -176,25 +141,12 @@ export class SearchService {
 	): SearchResult[] {
 		const results: SearchResult[] = [];
 
-		if (allowedTypes.has("task")) {
-			const tasks = this.tasks.filter((entity) => matchesTaskFilters(entity.task));
-			for (const entity of tasks) {
-				results.push(this.mapEntityToResult(entity));
-				if (limit && results.length >= limit) {
-					return results;
-				}
-			}
+		for (const entity of this.collection) {
+			if (!allowedTypes.has(entity.type)) continue;
+			if (entity.type === "task" && !matchesTaskFilters(entity.task)) continue;
+			results.push(this.mapEntityToResult(entity));
+			if (limit && results.length >= limit) break;
 		}
-
-		if (allowedTypes.has("document")) {
-			for (const entity of this.documents) {
-				results.push(this.mapEntityToResult(entity));
-				if (limit && results.length >= limit) {
-					return results;
-				}
-			}
-		}
-
 		return results;
 	}
 

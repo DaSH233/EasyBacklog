@@ -1,3 +1,4 @@
+import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { getStatusColor } from "../utils/task-table";
 import type { Task } from "../../types";
 import { useTranslation } from "../contexts/LanguageContext";
@@ -250,6 +251,7 @@ interface SideNavigationProps {
  tasks?: Task[];
  dataVersion?: number;
 	taskCount: number;
+	statuses?: readonly string[];
 	docs: Document[];
 	isLoading: boolean;
 	error?: Error | null;
@@ -259,6 +261,7 @@ interface SideNavigationProps {
 
 const SideNavigation = memo(function SideNavigation({ 
 	taskCount,
+	statuses,
  tasks,
  dataVersion,
 	docs, 
@@ -299,8 +302,8 @@ const SideNavigation = memo(function SideNavigation({
   return () => {active=false;};
  }, [dataVersion, location.pathname]);
  const countBadge = (label: string, count: number | undefined, failed = false) => <span className="ml-auto pl-2 text-xs tabular-nums text-gray-500 dark:text-gray-400" aria-label={`${t(label)}: ${failed ? "—" : count ?? "…"}`}>{failed ? "—" : count ?? "…"}</span>;
- const boardStatuses = ["To Do","In Progress","Done"];
- const boardCounts = boardStatuses.map(status => (tasks ?? []).filter(task => task.status.toLowerCase() === status.toLowerCase()).length);
+ const boardStatuses = statuses?.length ? statuses : DEFAULT_STATUSES;
+ const boardCounts = boardStatuses.map(status => (tasks ?? []).filter(task => task.status.trim().toLowerCase() === status.trim().toLowerCase()).length);
  const boardCountLabel = boardStatuses.map((status,index) => `${t(status)}: ${error ? "—" : isLoading ? "…" : boardCounts[index]}`).join(" / ");
 
  // Keep content usable when entering a page on a narrow viewport.
@@ -622,7 +625,7 @@ const SideNavigation = memo(function SideNavigation({
 						>
 							<Icons.Board />
 							<span className="ml-3 text-sm font-medium">{t("Kanban Board")}</span>
-<span className="ml-auto pl-2 flex items-center gap-1" title={boardCountLabel} aria-label={boardCountLabel}>{boardStatuses.map((status,index) => <span key={status} className={`min-w-5 text-center rounded px-1 py-0.5 text-[10px] tabular-nums ${getStatusColor(status)}`}>{error ? "—" : isLoading ? "…" : boardCounts[index]}</span>)}</span>
+<span className="ml-auto pl-2 flex flex-wrap justify-end items-center gap-1" title={boardCountLabel} aria-label={boardCountLabel}>{boardStatuses.map((status,index) => <span key={status} className={`min-w-5 text-center rounded px-1 py-0.5 text-[10px] tabular-nums ${getStatusColor(status, boardStatuses)}`}>{error ? "—" : isLoading ? "…" : boardCounts[index]}</span>)}</span>
 						</NavLink>
 
 						{/* Tasks Navigation */}

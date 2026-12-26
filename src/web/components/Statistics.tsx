@@ -3,6 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { apiClient } from '../lib/api';
 import type { TaskStatistics } from '../../core/statistics';
 import type { Task } from '../../types';
+import { getStatusColor } from '../utils/task-table';
+import { isTerminalStatus } from '../../utils/terminal-status';
 import { formatPriorityLabel } from '../../utils/priority-config';
 import LoadingSpinner from './LoadingSpinner';
 import StoredDate from './StoredDate';
@@ -13,6 +15,7 @@ interface StatisticsData extends Omit<TaskStatistics, 'statusCounts' | 'priority
 }
 
 interface StatisticsProps {
+	statuses: string[];
 	tasks?: Task[];
 	isLoading?: boolean;
 	onEditTask?: (task: Task) => void;
@@ -21,7 +24,8 @@ interface StatisticsProps {
 }
 
 const Statistics: React.FC<StatisticsProps> = ({
-	tasks: _tasks,
+	statuses,
+	tasks,
 	isLoading: externalLoading,
 	onEditTask,
 	projectName,
@@ -100,7 +104,7 @@ const Statistics: React.FC<StatisticsProps> = ({
 				clearInterval(messageInterval);
 			}
 		};
-	}, []);
+	}, [statuses, tasks]);
 
 	if (loading || externalLoading) {
 		return (
@@ -159,6 +163,13 @@ const Statistics: React.FC<StatisticsProps> = ({
 	};
 
 	const StatusIcon = ({ status }: { status: string }) => {
+		if (isTerminalStatus(status, statuses)) {
+			return (
+				<svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 24 24">
+					<path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+				</svg>
+			);
+		}
 		switch (status.toLowerCase()) {
 			case 'to do':
 				return (
@@ -170,12 +181,6 @@ const Statistics: React.FC<StatisticsProps> = ({
 				return (
 					<svg className="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-					</svg>
-				);
-			case 'done':
-				return (
-					<svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 24 24">
-						<path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
 					</svg>
 				);
 			default:
@@ -213,15 +218,6 @@ const Statistics: React.FC<StatisticsProps> = ({
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
 					</svg>
 				);
-		}
-	};
-
-	const getStatusColor = (status: string) => {
-		switch (status.toLowerCase()) {
-			case 'to do': return 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200';
-			case 'in progress': return 'bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200';
-			case 'done': return 'bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-200';
-			default: return 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200';
 		}
 	};
 
@@ -349,7 +345,7 @@ const Statistics: React.FC<StatisticsProps> = ({
 							<div key={status} className="flex items-center justify-between">
 								<div className="flex items-center space-x-3">
 									<StatusIcon status={status} />
-									<span className={`px-3 py-1 rounded-circle text-sm font-medium ${getStatusColor(status)}`}>
+									<span className={`px-3 py-1 rounded-circle text-sm font-medium ${getStatusColor(status, statuses)}`}>
 										{status}
 									</span>
 								</div>

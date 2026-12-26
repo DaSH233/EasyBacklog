@@ -139,6 +139,11 @@ afterEach(() => {
 });
 
 describe("browser task acceptance criteria progress", () => {
+	it("renders the progress sent with a compact row", () => {
+		const task = createTask({ rowSummary: { acceptance: { checked: 2, total: 3 } } });
+		expectRing(getProgress(renderCard(task)), 2, 3);
+	});
+
 	it("renders a partial progress ring at card density on a board card", () => {
 		const container = renderCard(createTask({ acceptanceCriteriaItems: createCriteria(4, 7) }));
 		const progress = getProgress(container);

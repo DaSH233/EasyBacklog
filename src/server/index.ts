@@ -46,6 +46,7 @@ import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { getVersion } from "../utils/version.ts";
+import { taskRow } from "./task-rows.ts";
 
 // Regex pattern to match any prefix (letters followed by dash)
 const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
@@ -270,6 +271,12 @@ export async function findNextAvailablePort(startPort: number, maxPort = MAX_POR
 	return null;
 }
 
+function failedDocumentRead(error: unknown): Response {
+	if (isAmbiguousIdError(error)) return Response.json({ error: error.message }, { status: 409 });
+	console.error("Error reading documentation:", error);
+	return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+}
+
 export class BacklogServer {
 	private core: Core;
 	private server: Server<unknown> | null = null;
@@ -467,7 +474,7 @@ export class BacklogServer {
 								await Promise.all([
 									this.core.filesystem.listDrafts(),
 									this.core.filesystem.listMilestones(),
-									this.core.filesystem.listArchivedTasks(),
+									this.core.filesystem.listArchivedTasks({ summary: true }),
 									this.core.filesystem.listArchivedDrafts(),
 									this.core.filesystem.listArchivedDocuments(),
 									this.core.filesystem.listArchivedMilestones(),
@@ -872,7 +879,7 @@ export class BacklogServer {
 			refreshCrossBranch,
 		});
 
-		return Response.json(tasks);
+		return Response.json(tasks.map(taskRow));
 	}
 
 	private async handleSearch(req: Request): Promise<Response> {
@@ -1028,7 +1035,12 @@ export class BacklogServer {
 			}
 
 			const results = searchService.search({ query, limit, types, filters });
-			return Response.json(results);
+			// Fuse match values can contain the entire task body.
+			return Response.json(
+				results.map((result) =>
+					result.type === "task" ? { type: result.type, score: result.score, task: taskRow(result.task) } : result,
+				),
+			);
 		} catch (error) {
 			console.error("Error performing search:", error);
 			return Response.json({ error: "Search failed" }, { status: 500 });
@@ -1447,8 +1459,8 @@ export class BacklogServer {
 	}
 
 	private async handleListArchivedTasks(): Promise<Response> {
-		const tasks = await this.core.filesystem.listArchivedTasks();
-		return Response.json(tasks.map((task) => ({ ...task, source: "archived" })));
+		const tasks = await this.core.filesystem.listArchivedTasks({ summary: true });
+		return Response.json(tasks.map((task) => ({ ...taskRow(task), source: "archived" })));
 	}
 
 	private async handleRestoreTask(id: string): Promise<Response> {
@@ -1557,8 +1569,7 @@ export class BacklogServer {
 			}));
 			return Response.json(docFiles);
 		} catch (error) {
-			console.error("Error listing documents:", error);
-			return Response.json([]);
+			return failedDocumentRead(error);
 		}
 	}
 
@@ -1570,11 +1581,7 @@ export class BacklogServer {
 			}
 			return Response.json(doc);
 		} catch (error) {
-			if (isAmbiguousIdError(error)) {
-				return Response.json({ error: error.message }, { status: 409 });
-			}
-			console.error("Error loading document:", error);
-			return Response.json({ error: "Document not found" }, { status: 404 });
+			return failedDocumentRead(error);
 		}
 	}
 
@@ -1787,7 +1794,7 @@ export class BacklogServer {
 	private async handleListDrafts(): Promise<Response> {
 		try {
 			const drafts = await this.core.filesystem.listDrafts();
-			return Response.json(drafts);
+			return Response.json(drafts.map(taskRow));
 		} catch (error) {
 			console.error("Error listing drafts:", error);
 			return Response.json([]);
@@ -2033,7 +2040,7 @@ export class BacklogServer {
 				commitMessage: `Reorder tasks in ${targetStatus}`,
 			});
 
-			return Response.json({ success: true, task: updatedTask, changedTasks });
+			return Response.json({ success: true, task: taskRow(updatedTask), changedTasks: changedTasks.map(taskRow) });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to reorder task";
 			if (isAmbiguousTaskIdError(error)) {
@@ -2075,7 +2082,12 @@ export class BacklogServer {
 				commitMessage: `Move ${taskIds.length} tasks to ${targetStatus}`,
 			});
 
-			return Response.json({ success: failures.length === 0, tasks: movedTasks, changedTasks, failures });
+			return Response.json({
+				success: failures.length === 0,
+				tasks: movedTasks.map(taskRow),
+				changedTasks: changedTasks.map(taskRow),
+				failures,
+			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to move tasks";
 			const isValidationError = message.includes("required");
@@ -2200,6 +2212,15 @@ export class BacklogServer {
 			// Convert Maps to objects for JSON serialization
 			const response = {
 				...statistics,
+				recentActivity: {
+					created: statistics.recentActivity.created.map(taskRow),
+					updated: statistics.recentActivity.updated.map(taskRow),
+				},
+				projectHealth: {
+					...statistics.projectHealth,
+					staleTasks: statistics.projectHealth.staleTasks.map(taskRow),
+					blockedTasks: statistics.projectHealth.blockedTasks.map(taskRow),
+				},
 				statusCounts: Object.fromEntries(statistics.statusCounts),
 				priorityCounts: Object.fromEntries(statistics.priorityCounts),
 			};

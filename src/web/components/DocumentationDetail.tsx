@@ -190,8 +190,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             if (!cancelled) applyDocument(record);
         }).catch(err => {
             if (cancelled) return;
-            if (listed?.rawContent !== undefined && !isAmbiguousIdConflict(err)) applyDocument(listed);
-            else setError(err instanceof Error ? err : new Error("Failed to load document"));
+            setError(err instanceof Error ? err : new Error("Failed to load document"));
         }).finally(() => {
             if (!cancelled) setIsLoading(false);
         });

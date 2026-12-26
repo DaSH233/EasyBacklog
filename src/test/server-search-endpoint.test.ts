@@ -113,6 +113,34 @@ describe("BacklogServer search endpoint", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("lists checklist counts without transferring bodies, even on a body-text match", async () => {
+		const text = `summary-only-token ${"body".repeat(2000)}`;
+		const created = await fetchJson<Task>("/api/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: "Compact row",
+				description: text,
+				acceptanceCriteriaItems: [{ text: "verify", checked: true }],
+			}),
+		});
+		const rows = await fetchJson<Task[]>("/api/tasks");
+		const results = await fetchJson<Array<{ task: Task }>>("/api/search?type=task&query=summary-only-token");
+		const hit = results.find((entry) => entry.task.id === created.id);
+		for (const row of [rows.find((entry) => entry.id === created.id), hit?.task]) {
+			expect(row?.rowSummary?.acceptance).toEqual({ checked: 1, total: 1 });
+			for (const key of ["description", "rawContent", "filePath", "acceptanceCriteriaItems", "bodyDeferred"]) {
+				expect(row).not.toHaveProperty(key);
+			}
+		}
+		expect(JSON.stringify(hit)).not.toContain("summary-only-token");
+		const detail = await fetchJson<Task>(`/api/task/${created.id}`);
+		expect(detail.description).toBe(text);
+		expect(detail.acceptanceCriteriaItems?.[0]?.text).toBe("verify");
+		expect(detail.rowSummary).toBeUndefined();
+		expect(detail.bodyDeferred).toBeUndefined();
+	});
+
 	it("returns tasks and documents from the shared search service", async () => {
 		const results = await retry(
 			async () => {

@@ -360,7 +360,7 @@ function instrumentCore(core: Core): Instrumentation {
 		const original = methods[method];
 		if (typeof original !== "function") return;
 		methods[method] = function (this: unknown, ...args: unknown[]) {
-			counters[counter] += 1;
+			counters[counter] += method === "showFiles" && Array.isArray(args[1]) ? args[1].length : 1;
 			return original.apply(this, args);
 		};
 		restores.push(() => {
@@ -374,10 +374,11 @@ function instrumentCore(core: Core): Instrumentation {
 	wrap(core.gitOps, "listRecentBranchTips", "branchTipSnapshots");
 	wrap(core.gitOps, "listRecentRemoteBranches", "remoteBranchEnumerations");
 	wrap(core.gitOps, "listRecentBranches", "localBranchEnumerations");
-	wrap(core.gitOps, "listFilesInTree", "treeIndexes");
+	wrap(core.gitOps, "listTreeBlobs", "treeIndexes");
 	wrap(core.gitOps, "getBranchLastModifiedMap", "historyScans");
 	wrap(core.gitOps, "resolveCommit", "refResolutions");
 	wrap(core.gitOps, "showFile", "taskHydrations");
+	wrap(core.gitOps, "showFiles", "taskHydrations");
 
 	return {
 		reset() {
@@ -397,7 +398,7 @@ function taskProjection(task: Task): Record<string, unknown> {
 		id: task.id,
 		title: task.title,
 		status: task.status,
-		description: task.description ?? null,
+		acceptance: task.rowSummary?.acceptance ?? null,
 		labels: [...(task.labels ?? [])].sort(),
 		ordinal: task.ordinal ?? null,
 		updatedDate: task.updatedDate ?? null,

@@ -1,8 +1,10 @@
 import { type FSWatcher, watch } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { FileSystem } from "../file-system/operations.ts";
 import { parseDocument, parseTask } from "../markdown/parser.ts";
+import { comparableTasks, taskWithDetails } from "../markdown/task-body.ts";
 import type { BacklogConfig, Document, Task, TaskListFilter } from "../types/index.ts";
 import { watchConfigFile } from "../utils/config-watcher.ts";
 import { documentIdKey, documentIdsEqual } from "../utils/document-id.ts";
@@ -234,8 +236,8 @@ export class ContentStore {
 				const generation = this.nextContentRefreshGeneration("tasks");
 				const versionsBeforeLoad = new Map(this.contentItemVersions.tasks);
 				const [activeTasks, archivedTasks] = await Promise.all([
-					this.filesystem.listTasks(),
-					this.filesystem.listArchivedTasks(),
+					this.filesystem.listTasks({ summary: true }),
+					this.filesystem.listArchivedTasks({ summary: true }),
 				]);
 				if (
 					!this.isRootWatcherCurrent(epoch) ||
@@ -343,14 +345,13 @@ export class ContentStore {
 		if (!this.initialized) throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		if (this.taskIdentityIndex) return this.taskIdentityIndex.resolveForRead(taskId);
 		const task = this.cachedTasks.find((candidate) => taskIdsEqual(candidate.id, taskId));
-		return task ? { status: "found", task } : { status: "not-found" };
+		return task ? { status: "found", task: taskWithDetails(task) } : { status: "not-found" };
 	}
 
 	resolveTaskForMutation(taskId: string): TaskMutationResolution {
 		if (!this.initialized) throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		if (this.taskIdentityIndex) return this.taskIdentityIndex.resolveForMutation(taskId);
-		const task = this.cachedTasks.find((candidate) => taskIdsEqual(candidate.id, taskId));
-		return task ? { status: "found", task } : { status: "not-found" };
+		return this.resolveTaskForRead(taskId);
 	}
 
 	upsertTask(task: Task, owner?: PublicationOwner): void {
@@ -1314,9 +1315,12 @@ export class ContentStore {
 	}
 
 	private hasTaskChanged(previous: Task, next: Task): boolean {
-		const { lastModified: _previousLastModified, source: _previousSource, ...previousState } = previous;
-		const { lastModified: _nextLastModified, source: _nextSource, ...nextState } = next;
-		return JSON.stringify(previousState) !== JSON.stringify(nextState);
+		if (previous === next) return false;
+		// A watcher and a list can supply identical fields in different orders.
+		const [left, right] = comparableTasks(previous, next);
+		const { lastModified: _previousLastModified, source: _previousSource, ...previousState } = left;
+		const { lastModified: _nextLastModified, source: _nextSource, ...nextState } = right;
+		return !isDeepStrictEqual(previousState, nextState);
 	}
 
 	private hasDocumentChanged(previous: Document, next: Document): boolean {
@@ -1593,6 +1597,7 @@ export class ContentStore {
 			beforeVersions,
 			targetRoot,
 		);
+		if (activeTasks === loaded.activeTasks && archivedTasks === loaded.archivedTasks) return loaded;
 		const identityIndex = loaded.identityIndex?.withWorkingCopyCorpus(activeTasks, archivedTasks);
 		return {
 			...loaded,
@@ -1900,7 +1905,7 @@ export class ContentStore {
 			const loaded = await this.taskLoader(progressCallback, options);
 			return Array.isArray(loaded) ? this.asTaskCorpus(loaded) : loaded;
 		}
-		return this.asTaskCorpus(await this.filesystem.listTasks());
+		return this.asTaskCorpus(await this.filesystem.listTasks({ summary: true }));
 	}
 }
 

@@ -14,6 +14,7 @@ import {
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import { parseDocument, parseMilestone, parseTask, TaskDependenciesParseError } from "../markdown/parser.ts";
 import { serializeDocument, serializeTask } from "../markdown/serializer.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { BacklogConfig, Document, Milestone, Task, TaskListFilter } from "../types/index.ts";
 import type { BacklogConfigSource } from "../utils/backlog-directory.ts";
 import {
@@ -1021,7 +1022,7 @@ export class FileSystem {
 			return structuredClone(cached.task);
 		}
 
-		const parsed = parseTask(content);
+		const parsed = parseTask(content, { deferBody: true });
 		if (cacheEpoch === this.taskParseCacheEpoch && this.taskFileReadGenerations.get(cacheKey) === generation) {
 			this.parsedTaskFiles.set(cacheKey, { content, task: parsed });
 		}
@@ -1032,7 +1033,7 @@ export class FileSystem {
 	private async readTaskFiles(
 		directory: string,
 		files: string[],
-		options: { normalizeIdentity: boolean; debugLabel: string },
+		options: { normalizeIdentity: boolean; debugLabel: string; summary?: boolean },
 		cacheEpoch = this.taskParseCacheEpoch,
 	): Promise<Task[]> {
 		const directoryPath = resolve(directory);
@@ -1058,7 +1059,7 @@ export class FileSystem {
 				try {
 					const parsed = await this.readParsedTaskFile(filepath, cacheEpoch);
 					const task = options.normalizeIdentity ? normalizeTaskIdentity(parsed) : parsed;
-					tasks[index] = { ...task, filePath: filepath };
+					tasks[index] = { ...(options.summary ? task : taskWithDetails(task)), filePath: filepath };
 				} catch (error) {
 					if (process.env.DEBUG) {
 						console.error(`Failed to parse ${options.debugLabel} ${filepath}`, error);
@@ -1071,7 +1072,7 @@ export class FileSystem {
 		return tasks.filter((task): task is Task => task !== undefined);
 	}
 
-	async listTasks(filter?: TaskListFilter): Promise<Task[]> {
+	async listTasks(filter?: TaskListFilter & { summary?: boolean }): Promise<Task[]> {
 		const cacheEpoch = this.taskParseCacheEpoch;
 		let tasksDir: string;
 		try {
@@ -1098,6 +1099,7 @@ export class FileSystem {
 			{
 				normalizeIdentity: true,
 				debugLabel: "task file",
+				summary: filter?.summary,
 			},
 			cacheEpoch,
 		);
@@ -1135,7 +1137,7 @@ export class FileSystem {
 	 * whatever needs archived tasks calls it, so they all see the same directories. Code that needs
 	 * only the file names, such as the task ID step, lists those directories itself and loads nothing.
 	 */
-	async listArchivedTasks(): Promise<Task[]> {
+	async listArchivedTasks(options?: { summary?: boolean }): Promise<Task[]> {
 		const cacheEpoch = this.taskParseCacheEpoch;
 		let archivedTaskDirs: string[];
 		try {
@@ -1161,7 +1163,7 @@ export class FileSystem {
 				...(await this.readTaskFiles(
 					directory,
 					taskFiles,
-					{ normalizeIdentity: false, debugLabel: "archived task file" },
+					{ normalizeIdentity: false, debugLabel: "archived task file", summary: options?.summary },
 					cacheEpoch,
 				)),
 			);

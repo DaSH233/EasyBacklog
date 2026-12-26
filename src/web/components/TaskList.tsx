@@ -21,7 +21,8 @@ import {
 } from "../../utils/priority-config.ts";
 import CleanupModal from "./CleanupModal";
 import StoredDate from "./StoredDate";
-import AcceptanceCriteriaProgress, { getAcceptanceCriteriaProgressCounts } from "./AcceptanceCriteriaProgress";
+import { getAcceptanceCriteriaProgressCounts } from "../../utils/checklist-progress";
+import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import LabelFilterDropdown from "./LabelFilterDropdown";
 import { SuccessToast } from "./SuccessToast";
 
@@ -711,7 +712,7 @@ const TaskList: React.FC<TaskListProps> = ({
 												)}
 											</td>
 											<td className="px-3 py-2.5">
-												<span className={`inline-flex rounded-circle px-2 py-0.5 text-[11px] font-medium ${getStatusColor(task.status)}`}>
+												<span className={`inline-flex rounded-circle px-2 py-0.5 text-[11px] font-medium ${getStatusColor(task.status, statusOptions)}`}>
 													{task.status}
 												</span>
 											</td>

@@ -56,6 +56,17 @@ describe("batched branch task reads", () => {
 		for (const [path, content] of contents) expect(files.get(path)).toBe(Buffer.from(content).toString("utf8"));
 	});
 
+	it("uses project-relative paths in both single and batched reads of a nested project", async () => {
+		await Bun.write(join(directory, "task.md"), "Root");
+		const nested = join(directory, "nested");
+		await Bun.write(join(nested, "task.md"), "Nested");
+		git("add", ".");
+		git("commit", "-qm", "Fixture");
+		const operations = new GitOperations(nested, config);
+		expect(await operations.showFile("HEAD", "task.md")).toBe("Nested");
+		expect((await operations.showFiles("HEAD", ["task.md"])).get("task.md")).toBe("Nested");
+	});
+
 	it("hydrates a large shared commit once, preserves branch provenance, and reuses its cache", async () => {
 		const fs = new FileSystem(directory);
 		for (let id = 1; id <= 40; id++)
