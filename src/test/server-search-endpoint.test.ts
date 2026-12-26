@@ -236,6 +236,27 @@ describe("BacklogServer search endpoint", () => {
 		}
 	});
 
+	it("matches repeated or comma-separated statuses and requires all requested labels on both routes", async () => {
+		await fetchJson(`/api/tasks/${baseTask.id}`, {
+			method: "PUT",
+			body: JSON.stringify({ labels: ["search", "blue"], status: "To Do" }),
+		});
+		for (const q of [
+			"status=To+Do,In+Progress",
+			"status=To+Do&status=In+Progress",
+			"labels=search,BLUE",
+			"label=search&label=blue",
+		]) {
+			const expected = q.startsWith("status") ? [baseTask.id, dependentTask.id, customPriorityTask.id] : [baseTask.id];
+			const tasks = await fetchJson<Task[]>(`/api/tasks?${q}`);
+			expect(tasks.map((t) => t.id).sort()).toEqual(expected);
+			const rows = await fetchJson<Array<{ task: Task }>>(`/api/search?type=task&${q}`);
+			expect(rows.map((r) => r.task.id).sort()).toEqual(expected);
+		}
+		const rows = await fetchJson<Array<{ task: Task }>>("/api/search?type=task&query=Alpha&label=search,missing");
+		expect(rows).toEqual([]);
+	});
+
 	it("filters search results by priority and status", async () => {
 		const url = "/api/search?type=task&status=In%20Progress&priority=high&query=search";
 		const results = await fetchJson<Array<{ type: string; task?: Task }>>(url);

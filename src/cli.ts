@@ -2230,6 +2230,11 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 			description: "Filter task results by one or more configured task types; repeat or comma-separate values",
 		},
 		{
+			name: "labels",
+			type: "String[]",
+			description: "Require every listed task label (repeatable or comma-separated)",
+		},
+		{
 			name: "status",
 			type: () => statusType({ multiple: true }),
 			description: "Filter task results by one or more statuses; repeat or comma-separate values; case-insensitive",
@@ -2269,6 +2274,11 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 	.option(
 		"--task-type <type>",
 		"filter task results by configured task type (repeatable or comma-separated)",
+		createMultiValueAccumulator(),
+	)
+	.option(
+		"--labels <labels>",
+		"require every task label (repeatable or comma-separated)",
 		createMultiValueAccumulator(),
 	)
 	.option(
@@ -2315,6 +2325,7 @@ addListWindowOptions(searchCommand)
 		}
 
 		const modifiedFileFilters = parseDelimitedStringList(options.modifiedFile);
+		const labels = parseDelimitedStringList(options.labels);
 		const rawTaskTypes = parseDelimitedStringList(options.taskType) ?? [];
 		const rawSearchProjects = parseDelimitedStringList(options.project) ?? [];
 		const rawTypes = options.type ? (Array.isArray(options.type) ? options.type : [options.type]) : undefined;
@@ -2329,9 +2340,15 @@ addListWindowOptions(searchCommand)
 						}
 						return true;
 					})
-			: modifiedFileFilters?.length || rawTaskTypes.length > 0 || rawSearchProjects.length > 0
+			: labels?.length || modifiedFileFilters?.length || rawTaskTypes.length > 0 || rawSearchProjects.length > 0
 				? ["task"]
 				: allowedTypes;
+		if (labels?.length && rawTypes && !types.includes("task")) {
+			console.error("--labels filters task results. Include --type task or omit --type.");
+			cleanup();
+			process.exitCode = 1;
+			return;
+		}
 		if (rawTaskTypes.length > 0 && rawTypes && !types.includes("task")) {
 			console.error("--task-type filters task results. Include --type task or omit --type.");
 			cleanup();
@@ -2347,12 +2364,18 @@ addListWindowOptions(searchCommand)
 
 		const filters: {
 			status?: string | string[];
+			labels?: string[];
+			labelMatch?: "all";
 			excludeStatus?: string[];
 			type?: string[];
 			project?: string[];
 			priority?: SearchPriorityFilter;
 			modifiedFiles?: string[];
 		} = {};
+		if (labels?.length) {
+			filters.labels = labels;
+			filters.labelMatch = "all";
+		}
 		if (options.status) {
 			filters.status = parseDelimitedStringList(options.status) ?? options.status;
 		}
@@ -2464,6 +2487,7 @@ addListWindowOptions(searchCommand)
 				title: query ? `Search: ${query}` : "Search",
 				filterDescription: buildSearchFilterDescription({
 					status: statusFilter,
+					labels,
 					excludeStatus: filters.excludeStatus,
 					type: filters.type,
 					project: filters.project,
@@ -2472,6 +2496,7 @@ addListWindowOptions(searchCommand)
 					modifiedFiles: modifiedFileFilters ?? [],
 				}),
 				status: statusFilter,
+				labels,
 				excludeStatus: filters.excludeStatus,
 				type: filters.type,
 				project: filters.project,
@@ -2509,6 +2534,7 @@ async function projectSearchTaskRows(core: Core, results: SearchResult[]): Promi
 }
 
 function buildSearchFilterDescription(filters: {
+	labels?: string[];
 	status?: string | string[];
 	excludeStatus?: string[];
 	type?: string[];
@@ -2521,6 +2547,7 @@ function buildSearchFilterDescription(filters: {
 	if (filters.query) {
 		parts.push(`Query: ${filters.query}`);
 	}
+	if (filters.labels?.length) parts.push(`Labels: ${filters.labels.join(", ")}`);
 	if (filters.status) {
 		const statusText = Array.isArray(filters.status) ? filters.status.join(", ") : filters.status;
 		parts.push(`Status: ${statusText}`);

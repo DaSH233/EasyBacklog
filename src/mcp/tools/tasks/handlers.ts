@@ -69,6 +69,7 @@ export type TaskListArgs = {
 
 export type TaskSearchArgs = {
 	query?: string;
+	labels?: string[];
 	status?: string;
 	type?: string[];
 	project?: string[];
@@ -76,6 +77,14 @@ export type TaskSearchArgs = {
 	modifiedFiles?: string[];
 	limit?: number;
 };
+
+function filterStatuses(status?: string) {
+	const values = status
+		?.split(",")
+		.map((value) => value.trim())
+		.filter(Boolean);
+	return values?.length ? values : undefined;
+}
 
 function completionError(error: TaskCompletionConflict) {
 	return new BacklogToolError(
@@ -229,7 +238,7 @@ export class TaskHandlers {
 		const filters: TaskListFilter = {};
 		if (args.needsFeedback) filters.needsFeedback = true;
 		if (args.status) {
-			filters.status = args.status;
+			filters.status = filterStatuses(args.status);
 		}
 		if (args.type?.length) {
 			filters.type = args.type;
@@ -331,9 +340,17 @@ export class TaskHandlers {
 	async searchTasks(args: TaskSearchArgs): Promise<CallToolResult> {
 		const query = args.query?.trim() ?? "";
 		const modifiedFiles = args.modifiedFiles?.map((file) => file.trim()).filter((file) => file.length > 0);
-		if (!query && (!modifiedFiles || modifiedFiles.length === 0) && !args.type?.length && !args.project?.length) {
+		const statuses = filterStatuses(args.status);
+		if (
+			!query &&
+			!modifiedFiles?.length &&
+			!args.type?.length &&
+			!args.project?.length &&
+			!args.labels?.length &&
+			!statuses
+		) {
 			throw new BacklogToolError(
-				"Search query, modifiedFiles, type filter, or project filter is required",
+				"Search query, modifiedFiles, type, project, labels or status filter is required",
 				"VALIDATION_ERROR",
 			);
 		}
@@ -346,6 +363,8 @@ export class TaskHandlers {
 				status: "Draft",
 				type: args.type,
 				project: args.project,
+				labels: args.labels,
+				labelMatch: "all",
 				priority: args.priority,
 				modifiedFiles,
 			});
@@ -358,7 +377,7 @@ export class TaskHandlers {
 					content: [
 						{
 							type: "text",
-							text: `No tasks found for "${query || modifiedFiles?.join(", ")}".`,
+							text: `No tasks found for "${query || modifiedFiles?.join(", ") || args.labels?.join(", ") || args.status || "these filters"}".`,
 						},
 					],
 				};
@@ -383,9 +402,11 @@ export class TaskHandlers {
 		const searchIndex = createTaskSearchIndex(tasks);
 		let taskMatches = searchIndex.search({
 			query,
-			status: args.status,
+			status: statuses,
 			type: args.type,
 			project: args.project,
+			labels: args.labels,
+			labelMatch: "all",
 			priority: args.priority,
 			modifiedFiles,
 		});
@@ -399,7 +420,7 @@ export class TaskHandlers {
 				content: [
 					{
 						type: "text",
-						text: `No tasks found for "${query || modifiedFiles?.join(", ")}".`,
+						text: `No tasks found for "${query || modifiedFiles?.join(", ") || args.labels?.join(", ") || args.status || "these filters"}".`,
 					},
 				],
 			};

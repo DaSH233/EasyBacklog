@@ -11,6 +11,11 @@ import { NO_MILESTONE_FILTER_VALUE } from "../utils/milestone-filter.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
 
 describe("unified view filter state", () => {
+	it("requires all selected labels by default on the board and task list", () => {
+		const filters = createUnifiedViewFilters({ labels: ["frontend", "bug"] });
+		expect(filters.labelMatch).toBe("all");
+		expect(createKanbanSharedFilters(filters).labelMatch).toBe("all");
+	});
 	it("carries task type filters into the kanban shared filters, and the task filter honours them", () => {
 		const tasks: Task[] = [
 			{

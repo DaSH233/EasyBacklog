@@ -1,3 +1,4 @@
+import { taskFilterValues } from "../../utils/task-filter-params";
 import { getStatusColor, sortTaskTable, type TaskSortColumn, type SortDirection } from "../utils/task-table";
 import { useTranslation } from "../contexts/LanguageContext";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -74,11 +75,8 @@ function getAssigneeInitials(value: string): string {
 	return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
-function getStatusFilters(searchParams: URLSearchParams): string[] {
-	return searchParams
-		.getAll("status")
-		.map((status) => status.trim())
-		.filter((status) => status.length > 0);
+function getExcludedStatuses(params: URLSearchParams) {
+	return taskFilterValues(params, "excludeStatus", "excludeStatuses", "exclude-status", "exclude-statuses");
 }
 
 function normalizeStatusFilters(statuses: string[], availableStatuses: string[]): string[] {
@@ -129,26 +127,14 @@ const TaskList: React.FC<TaskListProps> = ({
 		[availableStatuses],
 	);
 	const [statusFilter, setStatusFilter] = useState<string[]>(() =>
-		normalizeStatusFilters(getStatusFilters(searchParams), statusOptions),
+		normalizeStatusFilters(taskFilterValues(searchParams, "status"), statusOptions),
 	);
-	const initialExcludeStatusParams = useMemo(() => {
-		const statuses = [...searchParams.getAll("excludeStatus")];
-		const statusesCsv = searchParams.get("excludeStatuses");
-		if (statusesCsv) statuses.push(...statusesCsv.split(","));
-		return statuses.map((status) => status.trim()).filter((status) => status.length > 0);
-	}, []);
-	const [excludedStatusFilter, setExcludedStatusFilter] = useState<string[]>(initialExcludeStatusParams);
+	const [excludedStatusFilter, setExcludedStatusFilter] = useState<string[]>(() => getExcludedStatuses(searchParams));
 	const [priorityFilter, setPriorityFilter] = useState<string>(() =>
 		isLoading ? "" : (resolvePriorityValue(searchParams.get("priority"), availablePriorities) ?? ""),
 	);
 	const [milestoneFilter, setMilestoneFilter] = useState(() => searchParams.get("milestone") ?? "");
-	const initialLabelParams = useMemo(() => {
-		const labels = [...searchParams.getAll("label"), ...searchParams.getAll("labels")];
-		const labelsCsv = searchParams.get("labels");
-		if (labelsCsv) labels.push(...labelsCsv.split(","));
-		return labels.map((label) => label.trim()).filter((label) => label.length > 0);
-	}, []);
-	const [labelFilter, setLabelFilter] = useState<string[]>(initialLabelParams);
+	const [labelFilter, setLabelFilter] = useState<string[]>(() => taskFilterValues(searchParams, "label", "labels"));
 	const [displayTasks, setDisplayTasks] = useState<Task[]>(() => sortTasksByIdDescending(tasks));
 	const [error, setError] = useState<string | null>(null);
 	const [showCleanupModal, setShowCleanupModal] = useState(false);
@@ -193,24 +179,12 @@ const TaskList: React.FC<TaskListProps> = ({
 	const totalTasks = sortedBaseTasks.length;
 
 	useEffect(() => {
-		const paramStatuses = normalizeStatusFilters(getStatusFilters(searchParams), statusOptions);
-		const paramExcludedStatuses = [...searchParams.getAll("excludeStatus")];
-		const excludedStatusesCsv = searchParams.get("excludeStatuses");
-		if (excludedStatusesCsv) {
-			paramExcludedStatuses.push(...excludedStatusesCsv.split(","));
-		}
-		const normalizedExcludedStatuses = paramExcludedStatuses
-			.map((status) => status.trim())
-			.filter((status) => status.length > 0);
+		const paramStatuses = normalizeStatusFilters(taskFilterValues(searchParams, "status"), statusOptions);
+		const normalizedExcludedStatuses = getExcludedStatuses(searchParams);
 		const rawParamPriority = searchParams.get("priority") ?? "";
 		const paramPriority = resolvePriorityValue(rawParamPriority, availablePriorities) ?? "";
 		const paramMilestone = searchParams.get("milestone") ?? "";
-		const paramLabels = [...searchParams.getAll("label"), ...searchParams.getAll("labels")];
-		const labelsCsv = searchParams.get("labels");
-		if (labelsCsv) {
-			paramLabels.push(...labelsCsv.split(","));
-		}
-		const normalizedLabels = paramLabels.map((label) => label.trim()).filter((label) => label.length > 0);
+		const normalizedLabels = taskFilterValues(searchParams, "label", "labels");
 
 		if (!areEqualStringArrays(paramStatuses, statusFilter)) {
 			setStatusFilter(paramStatuses);

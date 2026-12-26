@@ -53,7 +53,8 @@ export function registerTaskTools(server: McpServer, config: BacklogConfig): voi
 	const searchTaskTool: McpToolHandler = createSimpleValidatedTool(
 		{
 			name: "task_search",
-			description: "Search EasyBacklog tasks by title, description, task type, project, and modified file path filters",
+			description:
+				"Search EasyBacklog tasks by title, description, status, labels, task type, project, and modified file path filters",
 			inputSchema: taskSearchSchema,
 			annotations: { title: "Search Tasks", readOnlyHint: true, destructiveHint: false },
 		},

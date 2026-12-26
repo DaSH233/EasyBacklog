@@ -10,7 +10,7 @@ import { type Core, createRuntimeCore } from "../core/backlog.ts";
 import { needsCompletionOverride } from "../core/task-completion.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
-import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
+import { collectAvailableLabels } from "../utils/label-filter.ts";
 import {
 	createMilestoneFilterValueResolver,
 	NO_MILESTONE_FILTER_LABEL,
@@ -423,7 +423,7 @@ export async function renderBoardTui(
 			projectFilter: resolveProjectValues(options?.filters?.projectFilter ?? [], configuredProjects).values,
 			priorityFilter: options?.filters?.priorityFilter ?? "",
 			labelFilter: [...(options?.filters?.labelFilter ?? [])],
-			labelMatch: options?.filters?.labelMatch ?? "any",
+			labelMatch: options?.filters?.labelMatch ?? "all",
 			milestoneFilter: options?.filters?.milestoneFilter ?? "",
 			limit: options?.filters?.limit,
 		};
@@ -949,7 +949,6 @@ export async function renderBoardTui(
 					});
 					if (nextLabels !== null) {
 						sharedFilters.labelFilter = nextLabels;
-						sharedFilters.labelMatch = "any";
 						filterHeader.setFilters({ labels: nextLabels });
 						emitFilterChange();
 						renderView();
@@ -1021,15 +1020,12 @@ export async function renderBoardTui(
 				milestone: sharedFilters.milestoneFilter,
 			},
 			onFilterChange: (filters: FilterState) => {
-				const labelsChanged = !areLabelSelectionsEqual(sharedFilters.labelFilter, filters.labels);
 				sharedFilters.searchQuery = filters.search;
 				sharedFilters.typeFilter = filters.taskTypes;
 				sharedFilters.projectFilter = filters.projects;
 				sharedFilters.priorityFilter = filters.priority;
 				sharedFilters.labelFilter = filters.labels;
-				if (labelsChanged) {
-					sharedFilters.labelMatch = "any";
-				}
+
 				sharedFilters.milestoneFilter = filters.milestone;
 				emitFilterChange();
 				renderView();

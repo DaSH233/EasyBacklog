@@ -67,18 +67,11 @@ export function formatLabelSummary(selected: string[]): string {
 	return `Labels: ${selected[0]}, ${selected[1]} +${remaining}`;
 }
 
-export function labelsToLower(labels: string[]): string[] {
-	return labels.map(normalizeLabel).filter((label) => label.length > 0);
+export function matchesTaskLabels(labels: string[], required: string[], mode: "all" | "any"): boolean {
+	const values = new Set(labelsToLower(labels));
+	return mode === "all" ? required.every((label) => values.has(label)) : required.some((label) => values.has(label));
 }
 
-export function areLabelSelectionsEqual(left: string[], right: string[]): boolean {
-	const normalizedLeft = labelsToLower(left);
-	const normalizedRight = labelsToLower(right);
-
-	if (normalizedLeft.length !== normalizedRight.length) {
-		return false;
-	}
-
-	const leftLabels = new Set(normalizedLeft);
-	return normalizedRight.every((label) => leftLabels.has(label));
+export function labelsToLower(labels: string[]): string[] {
+	return labels.map(normalizeLabel).filter((label) => label.length > 0);
 }

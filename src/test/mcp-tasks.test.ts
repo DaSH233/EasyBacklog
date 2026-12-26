@@ -157,6 +157,26 @@ describe("MCP task tools (MVP)", () => {
 			acceptanceCriteriaItems: [{ checked: false }],
 		});
 	});
+	it("matches any selected status and every label in task_list and task_search", async () => {
+		const call = (name: string, args: Record<string, unknown>) =>
+			mcpServer.testInterface.callTool({ params: { name, arguments: args } });
+		await call("task_create", { title: "Feature both", labels: ["red", "blue"] });
+		await call("task_create", { title: "Feature one", status: "In Progress", labels: ["red"] });
+		for (const name of ["task_list", "task_search"]) {
+			const status = "to do, In Progress";
+			const read = async (filters: Record<string, unknown>) => {
+				const result = await call(name, filters);
+				expect(result.isError).not.toBe(true);
+				return result.content?.map((entry) => ("text" in entry ? entry.text : "")).join("\n");
+			};
+			const all = await read({ status });
+			expect(all).toContain("Feature both");
+			expect(all).toContain("Feature one");
+			const result = await read({ status, labels: ["RED", "blue"] });
+			expect(result).toContain("Feature both");
+			expect(result).not.toContain("Feature one");
+		}
+	});
 	it("creates and lists tasks", async () => {
 		const createResult = await mcpServer.testInterface.callTool({
 			params: {

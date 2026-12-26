@@ -165,7 +165,7 @@ export function createUnifiedViewFilters(filter: UnifiedViewOptions["filter"] | 
 		projectFilter: [...(filter?.project || [])],
 		priorityFilter: filter?.priority || "",
 		labelFilter: [...(filter?.labels || [])],
-		labelMatch: filter?.labelMatch ?? "any",
+		labelMatch: filter?.labelMatch ?? "all",
 		milestoneFilter: filter?.milestone || "",
 		limit: filter?.limit,
 	};
@@ -185,7 +185,7 @@ export function mergeUnifiedViewFilters(
 		projectFilter: [...(update.projectFilter ?? current.projectFilter)],
 		priorityFilter: update.priorityFilter,
 		labelFilter: [...update.labelFilter],
-		labelMatch: update.labelMatch ?? current.labelMatch ?? "any",
+		labelMatch: update.labelMatch ?? current.labelMatch ?? "all",
 		milestoneFilter: update.milestoneFilter,
 		limit: update.limit ?? current.limit,
 	};
@@ -482,7 +482,7 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 							projectFilter: [...filters.projectFilter],
 							priorityFilter: filters.priorityFilter,
 							labelFilter: [...filters.labelFilter],
-							labelMatch: filters.labelMatch ?? currentFilters.labelMatch ?? "any",
+							labelMatch: filters.labelMatch ?? currentFilters.labelMatch ?? "all",
 							milestoneFilter: filters.milestoneFilter,
 							limit: filters.limit,
 						});

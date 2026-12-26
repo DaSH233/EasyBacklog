@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type Milestone, type Task } from '../../types';
 import { apiClient, CompletionCancelled, type ReorderTaskPayload } from '../lib/api';
 import { buildLanes, DEFAULT_LANE_KEY, groupTasksByLaneAndStatus, type LaneMode, sortTasksForStatus } from '../lib/lanes';
-import { collectAvailableLabels, labelsToLower } from '../../utils/label-filter';
+import { collectAvailableLabels, labelsToLower, matchesTaskLabels } from '../../utils/label-filter';
 import { buildMilestoneAliasMap, canonicalizeMilestoneValue, collectArchivedMilestoneKeys, milestoneKey } from '../../core/milestones';
 import { createStatusResolver, getTerminalStatus } from '../../utils/terminal-status';
 import { getPriorityOptions, normalizePriorityValue } from '../../utils/priority-config';
@@ -158,8 +158,8 @@ const Board: React.FC<BoardProps> = ({
       result = result.filter(task => task.assignee.some(a => a.trim() === filterAssignee));
     }
     if (normalizedFilterLabels.length > 0) {
-      const selectedLabels = new Set(labelsToLower(normalizedFilterLabels));
-      result = result.filter(task => labelsToLower(task.labels).some(label => selectedLabels.has(label)));
+      const selectedLabels = labelsToLower(normalizedFilterLabels);
+      result = result.filter(task => matchesTaskLabels(task.labels, selectedLabels, "all"));
     }
     if (filterPriority) {
       const normalizedFilterPriority = normalizePriorityValue(filterPriority);

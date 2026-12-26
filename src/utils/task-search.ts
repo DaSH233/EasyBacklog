@@ -10,7 +10,7 @@
 import Fuse, { type IFuseOptions } from "fuse.js";
 import { taskWithDetails } from "../markdown/task-body.ts";
 import type { LabelMatchMode, Task } from "../types/index.ts";
-import { labelsToLower } from "./label-filter.ts";
+import { labelsToLower, matchesTaskLabels } from "./label-filter.ts";
 import {
 	createMilestoneFilterMatcher,
 	createMilestoneFilterValueResolver,
@@ -180,14 +180,7 @@ export function createTaskFilterMatcher(options: TaskFilterOptions, corpus: Task
 
 	const requiredLabels = labelsToLower(toList(options.labels));
 	if (requiredLabels.length > 0) {
-		const matchAll = options.labelMatch === "all";
-		checks.push((task) => {
-			const taskLabels = new Set(labelsToLower(task.labels ?? []));
-			if (taskLabels.size === 0) return false;
-			return matchAll
-				? requiredLabels.every((label) => taskLabels.has(label))
-				: requiredLabels.some((label) => taskLabels.has(label));
-		});
+		checks.push((task) => matchesTaskLabels(task.labels ?? [], requiredLabels, options.labelMatch ?? "any"));
 	}
 
 	const modifiedFiles = normalizeModifiedFileFilters(options.modifiedFiles);

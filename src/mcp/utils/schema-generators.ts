@@ -71,14 +71,20 @@ function generateProjectFilterSchema(config: Pick<BacklogConfig, "projects">): J
 	};
 }
 
+const taskFilterFields = {
+	status: {
+		type: "string",
+		maxLength: 100,
+		description: "Match any comma-separated status. Use Draft alone for drafts.",
+	},
+	labels: { type: "array", items: { type: "string", maxLength: 50 }, description: "Require every selected label." },
+} as const;
+
 export function generateTaskListSchema(config: Pick<BacklogConfig, "types" | "projects">): JsonSchema {
 	return {
 		type: "object",
 		properties: {
-			status: {
-				type: "string",
-				maxLength: 100,
-			},
+			...taskFilterFields,
 			type: generateTypeFilterSchema(config),
 			...(getProjectValues(config).length > 0 ? { project: generateProjectFilterSchema(config) } : {}),
 			assignee: {
@@ -92,10 +98,6 @@ export function generateTaskListSchema(config: Pick<BacklogConfig, "types" | "pr
 			milestone: {
 				type: "string",
 				maxLength: 100,
-			},
-			labels: {
-				type: "array",
-				items: { type: "string", maxLength: 50 },
 			},
 			search: {
 				type: "string",
@@ -586,10 +588,7 @@ export function generateTaskSearchSchema(config: Pick<BacklogConfig, "priorities
 				type: "string",
 				maxLength: 200,
 			},
-			status: {
-				type: "string",
-				maxLength: 100,
-			},
+			...taskFilterFields,
 			type: generateTypeFilterSchema(config),
 			...(getProjectValues(config).length > 0 ? { project: generateProjectFilterSchema(config) } : {}),
 			priority: generatePriorityFieldSchema(config),

@@ -300,6 +300,15 @@ describe("CLI JSON output", () => {
 		expect(JSON.parse(markdown.stdout.toString()).task.description).toBe("First line\n\n- item with `code`");
 	});
 
+	it("requires every label when searching with or without keywords", async () => {
+		for (const terms of [[], ["JSON"]]) {
+			const hit = await runCli(["search", ...terms, "--labels", "CLI,json", "--json"]);
+			expect(hit.exitCode).toBe(0);
+			expect(JSON.parse(hit.stdout.toString()).results).toHaveLength(1);
+			const miss = await runCli(["search", ...terms, "--labels", "cli", "--labels", "missing", "--json"]);
+			expect(JSON.parse(miss.stdout.toString()).results).toEqual([]);
+		}
+	});
 	it("preserves heterogeneous search rank and omits scores", async () => {
 		const result = await runCli(["search", "JSON task", "--json"]);
 		expect(result.exitCode).toBe(0);

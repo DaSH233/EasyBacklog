@@ -1,3 +1,4 @@
+import { taskFilterValues } from "../../utils/task-filter-params";
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Board from './Board';
@@ -141,10 +142,7 @@ export default function BoardPage({
 	};
 
 	const filterAssignee = searchParams.get('assignee') ?? '';
-	const filterLabels = [
-		...searchParams.getAll('label'),
-		...searchParams.getAll('labels').flatMap((value) => value.split(',')),
-	].map((label) => label.trim()).filter((label) => label.length > 0);
+	const filterLabels = taskFilterValues(searchParams, 'label', 'labels');
 	const rawFilterPriority = searchParams.get('priority') ?? '';
 	const filterPriority = resolvePriorityValue(rawFilterPriority, availablePriorities) ?? '';
 	const rawFilterType = searchParams.get('type') ?? '';

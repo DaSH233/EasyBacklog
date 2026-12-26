@@ -334,7 +334,9 @@ describe("Web board filters", () => {
 		await toggleCheckbox(getBoardLabelCheckbox(container, "enhancement"));
 		expect(new URLSearchParams(window.location.search).getAll("label")).toEqual(["bug", "enhancement"]);
 		expect(getBoardLabelsButton(container).textContent).toContain("2 selected");
-		expectVisibleTasks(container, ["Fix login bug", "Improve board"]);
+		expectVisibleTasks(container, []);
+		await toggleCheckbox(getBoardLabelCheckbox(container, "enhancement"));
+		expectVisibleTasks(container, ["Fix login bug"]);
 
 		await setSelectValue(getSelectByFirstOption(container, "All types"), "Bug");
 		expect(new URLSearchParams(window.location.search).get("type")).toBe("Bug");

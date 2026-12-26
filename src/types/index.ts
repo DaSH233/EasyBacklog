@@ -1,10 +1,6 @@
 export type TaskStatus = string;
 
-/**
- * How a multi-label filter is combined. Interactive multi-select pickers use "any" so adding a
- * label widens the result set; callers that pass an explicitly typed label list (the CLI
- * `--labels` flag and the MCP `labels` argument) use "all" so every listed label is required.
- */
+/** Explicit "any" widens a label search. CLI, MCP, and web multi-label filters require all labels. */
 export type LabelMatchMode = "any" | "all";
 
 /**

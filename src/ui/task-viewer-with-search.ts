@@ -25,7 +25,7 @@ import {
 } from "../formatters/task-plain-text.ts";
 import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
-import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
+import { collectAvailableLabels } from "../utils/label-filter.ts";
 import {
 	createMilestoneFilterValueResolver,
 	type MilestoneFilterValueResolver,
@@ -403,7 +403,7 @@ export async function viewTaskEnhanced(
 	let priorityFilter = normalizePriorityValue(options.priorityFilter) || "";
 	let labelFilter: string[] = [];
 	let milestoneFilter = options.milestoneFilter || "";
-	let labelMatch: LabelMatchMode = options.labelMatch ?? "any";
+	const labelMatch: LabelMatchMode = options.labelMatch ?? "all";
 	const taskLimit = options.limit;
 
 	if (options.labelFilter && options.labelFilter.length > 0) {
@@ -532,7 +532,6 @@ export async function viewTaskEnhanced(
 				});
 				if (nextLabels !== null) {
 					labelFilter = nextLabels;
-					labelMatch = "any";
 					filterHeader.setFilters({ labels: nextLabels });
 					applyFilters();
 					notifyFilterChange();
@@ -622,16 +621,13 @@ export async function viewTaskEnhanced(
 			milestone: milestoneFilter,
 		},
 		onFilterChange: (filters: FilterState) => {
-			const labelsChanged = !areLabelSelectionsEqual(labelFilter, filters.labels);
 			searchQuery = filters.search;
 			statusFilter = filters.status;
 			taskTypeFilter = filters.taskTypes;
 			projectFilter = filters.projects;
 			priorityFilter = filters.priority;
 			labelFilter = filters.labels;
-			if (labelsChanged) {
-				labelMatch = "any";
-			}
+
 			milestoneFilter = filters.milestone;
 			applyFilters();
 			notifyFilterChange();

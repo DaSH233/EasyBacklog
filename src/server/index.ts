@@ -48,6 +48,7 @@ import {
 } from "../utils/project-config.ts";
 import { RecordChangedError } from "../utils/record-revision.ts";
 import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../utils/status.ts";
+import { taskFilterValues } from "../utils/task-filter-params.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { getVersion } from "../utils/version.ts";
@@ -164,12 +165,15 @@ function parseUpdateDocumentPath(value: unknown): string | null | undefined {
 	throw new DocumentPayloadValidationError("Document path must be a string or null.");
 }
 
-function collectDelimitedSearchParams(url: URL, names: string[]): string[] {
-	const values = names.flatMap((name) => url.searchParams.getAll(name));
-	return values
-		.flatMap((value) => value.split(","))
-		.map((value) => value.trim())
-		.filter((value) => value.length > 0);
+function taskQueryFilters(url: URL) {
+	const params = url.searchParams;
+	const status = taskFilterValues(params, "status");
+	const labels = taskFilterValues(params, "label", "labels");
+	return {
+		...(status.length ? { status } : {}),
+		...(labels.length ? { labels, labelMatch: "all" as const } : {}),
+		...(params.get("needsFeedback") === "true" ? { needsFeedback: true } : {}),
+	};
 }
 
 function isDocumentValidationError(error: Error): boolean {
@@ -842,26 +846,20 @@ export class BacklogServer {
 		let refreshCrossBranch = this.servicesInitialized;
 		await this.ensureServicesReady();
 		const url = new URL(req.url);
-		const status = url.searchParams.get("status") || undefined;
+
 		const assignee = url.searchParams.get("assignee") || undefined;
 		const parent = url.searchParams.get("parent") || undefined;
 		const priorityParam = url.searchParams.get("priority") || undefined;
 		// The browser reads the cross-branch corpus the server already keeps in the content store, so
 		// the default must not fall back to re-reading the working copy on every list request.
 		const crossBranch = url.searchParams.get("crossBranch") !== "false";
-		const excludeStatusParams = collectDelimitedSearchParams(url, [
+		const excludeStatusParams = taskFilterValues(
+			url.searchParams,
 			"excludeStatus",
 			"exclude-status",
 			"excludeStatuses",
 			"exclude-statuses",
-		]);
-		const labelParams = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
-		const labelsCsv = url.searchParams.get("labels");
-		if (labelsCsv) {
-			labelParams.push(...labelsCsv.split(","));
-		}
-		const labels = labelParams.map((label) => label.trim()).filter((label) => label.length > 0);
-
+		);
 		const config = await this.core.filesystem.loadConfig();
 		let priority: string | undefined;
 		if (priorityParam) {
@@ -915,13 +913,11 @@ export class BacklogServer {
 		// Use Core.queryTasks which handles all filtering and cross-branch logic
 		const tasks = await this.core.queryTasks({
 			filters: {
-				needsFeedback: url.searchParams.get("needsFeedback") === "true",
-				status,
+				...taskQueryFilters(url),
 				excludeStatus,
 				assignee,
 				priority,
 				parentTaskId,
-				labels: labels.length > 0 ? labels : undefined,
 			},
 			includeCrossBranch: crossBranch,
 			refreshCrossBranch,
@@ -936,17 +932,18 @@ export class BacklogServer {
 			const query = url.searchParams.get("query") ?? undefined;
 			const limitParam = url.searchParams.get("limit");
 			const typeParams = [...url.searchParams.getAll("type"), ...url.searchParams.getAll("types")];
-			const statusParams = url.searchParams.getAll("status");
-			const excludeStatusParams = collectDelimitedSearchParams(url, [
+
+			const excludeStatusParams = taskFilterValues(
+				url.searchParams,
 				"excludeStatus",
 				"exclude-status",
 				"excludeStatuses",
 				"exclude-statuses",
-			]);
+			);
 			const priorityParamsRaw = url.searchParams.getAll("priority");
 			const projectParamsRaw = url.searchParams.getAll("project");
 			const assigneeParamsRaw = [...url.searchParams.getAll("assignee"), ...url.searchParams.getAll("assignees")];
-			const labelParamsRaw = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
+
 			const modifiedFileParamsRaw = [
 				...url.searchParams.getAll("modifiedFile"),
 				...url.searchParams.getAll("modifiedFiles"),
@@ -954,10 +951,6 @@ export class BacklogServer {
 			const assigneesCsv = url.searchParams.get("assignees");
 			if (assigneesCsv) {
 				assigneeParamsRaw.push(...assigneesCsv.split(","));
-			}
-			const labelsCsv = url.searchParams.get("labels");
-			if (labelsCsv) {
-				labelParamsRaw.push(...labelsCsv.split(","));
 			}
 			const modifiedFilesCsv = url.searchParams.get("modifiedFiles");
 			if (modifiedFilesCsv) {
@@ -987,15 +980,7 @@ export class BacklogServer {
 				types = normalizedTypes;
 			}
 
-			const filters: SearchFilters = {};
-			if (url.searchParams.get("needsFeedback") === "true") filters.needsFeedback = true;
-
-			if (statusParams.length === 1) {
-				filters.status = statusParams[0];
-			} else if (statusParams.length > 1) {
-				filters.status = statusParams;
-			}
-
+			const filters: SearchFilters = taskQueryFilters(url);
 			if (excludeStatusParams.length > 0) {
 				const { values, invalid, validStatuses } = await getCanonicalStatuses(excludeStatusParams, this.core);
 				if (invalid.length > 0) {
@@ -1049,13 +1034,6 @@ export class BacklogServer {
 				const normalizedAssignees = assigneeParamsRaw.map((value) => value.trim()).filter((value) => value.length > 0);
 				if (normalizedAssignees.length > 0) {
 					filters.assignee = normalizedAssignees.length === 1 ? normalizedAssignees[0] : normalizedAssignees;
-				}
-			}
-
-			if (labelParamsRaw.length > 0) {
-				const normalizedLabels = labelParamsRaw.map((value) => value.trim()).filter((value) => value.length > 0);
-				if (normalizedLabels.length > 0) {
-					filters.labels = normalizedLabels.length === 1 ? normalizedLabels[0] : normalizedLabels;
 				}
 			}
 
