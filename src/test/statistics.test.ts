@@ -217,6 +217,23 @@ describe("getTaskStatistics", () => {
 		expect(stats.projectHealth.staleTasks[0]?.id).toBe("task-1");
 	});
 
+	test("counts all blocked and stale tasks before limiting previews", () => {
+		const rows = Array.from({ length: 8 }, (_, i) =>
+			createTask({
+				id: `TASK-${i + 1}`,
+				status: "To Do",
+				dependencies: ["TASK-999"],
+				createdDate: "2001-01-01",
+				updatedDate: undefined,
+			}),
+		);
+		const { projectHealth: h } = getTaskStatistics(rows, [], statuses);
+		expect(h.blockedCount).toBe(8);
+		expect(h.blockedTasks).toHaveLength(5);
+		expect(h.blockedTasks[0]?.missingDependencies).toEqual(["TASK-999"]);
+		expect(h.staleCount).toBe(8);
+		expect(getTaskStatistics([createTask({ createdDate: "bad" })], [], statuses).projectHealth.ageSamples).toBe(0);
+	});
 	test("identifies blocked tasks correctly", () => {
 		const tasks: Task[] = [
 			createTask({ id: "task-1", title: "Blocking Task", status: "In Progress" }),
@@ -254,7 +271,8 @@ describe("getTaskStatistics", () => {
 				title: "Completed Task",
 				status: "Closed",
 				createdDate: twentyDaysAgo.toISOString().split("T")[0] as string,
-				updatedDate: fifteenDaysAgo.toISOString().split("T")[0] as string, // Completed after 5 days
+				workflowHistory: [{ at: `${fifteenDaysAgo.toISOString().split("T")[0]}T00:00:00Z`, status: "Closed" }],
+				updatedDate: now.toISOString(),
 				assignee: [],
 				rawContent: "",
 				labels: [],
@@ -265,7 +283,8 @@ describe("getTaskStatistics", () => {
 				title: "Recently Completed",
 				status: "Closed",
 				createdDate: tenDaysAgo.toISOString().split("T")[0] as string,
-				updatedDate: fiveDaysAgo.toISOString().split("T")[0] as string, // Completed after 5 days
+				workflowHistory: [{ at: `${fiveDaysAgo.toISOString().split("T")[0]}T00:00:00Z`, status: "Closed" }],
+				updatedDate: now.toISOString(),
 				assignee: [],
 				rawContent: "",
 				labels: [],
@@ -282,6 +301,68 @@ describe("getTaskStatistics", () => {
 		expect(stats.projectHealth.averageTaskAge).toBe(7);
 	});
 
+	test("counts observed completions once per task and excludes unknown dates", () => {
+		const now = new Date("2026-02-10T00:00:00Z");
+		const rows = [
+			createTask({ id: "TASK-1", status: "Done", updatedDate: now.toISOString() }),
+			createTask({
+				id: "TASK-2",
+				status: "To Do",
+				createdDate: "2026-02-03",
+				workflowHistory: ["Done", "To Do", "Done", "To Do"].map((status) => ({ at: "2026-02-03T00:00:00Z", status })),
+			}),
+		];
+		expect(getTaskStatistics(rows, [], statuses, undefined, { now, days: 7 }).period).toMatchObject({
+			created: 1,
+			completed: 1,
+			unknown: 1,
+			durationSamples: 1,
+			averageDays: 0,
+		});
+		expect(getTaskStatistics(rows, [], statuses, undefined, { now, days: 1 }).period.completed).toBe(0);
+	});
+	test("rejects unreliable histories and resolves canonical dependency IDs", () => {
+		const now = new Date("2026-02-10T00:00:00Z");
+		const completed = createTask({ status: "Done", workflowHistory: [{ at: now.toISOString(), status: "Done" }] });
+		const items = [
+			completed,
+			createTask({ ...completed, id: "TASK-2", workflowHistory: [{ at: "2027-01-01", status: "Done" }] }),
+			createTask({ ...completed, id: "TASK-3", workflowHistory: [{ at: "2026-02-08", status: "To Do" }] }),
+			createTask({ id: "TASK-4", dependencies: ["task-01"] }),
+		];
+		const stats = getTaskStatistics(items, [], statuses, undefined, { now, days: 7 });
+		expect(stats.period).toMatchObject({ completed: 1, unknown: 2 });
+		expect(stats.projectHealth.blockedCount).toBe(0);
+		const ambiguous = getTaskStatistics(items, [], statuses, undefined, {
+			now,
+			days: 7,
+			ambiguousIds: new Set(["TASK-1"]),
+		});
+		expect(ambiguous.period.completed).toBe(0);
+		expect(ambiguous.projectHealth.blockedCount).toBe(1);
+	});
+	test("does not treat repeated final states as new completions or accept a contradictory transition", () => {
+		const now = new Date("2026-02-10T00:00:00Z");
+		const done = createTask({
+			status: "Done",
+			workflowHistory: [
+				{ at: "2026-01-01", status: "Done" },
+				{ at: "2026-02-09", status: "Done" },
+			],
+		});
+		const broken = createTask({
+			id: "TASK-2",
+			status: "Done",
+			workflowHistory: [
+				{ at: "2026-01-01", status: "To Do" },
+				{ at: "2026-02-09", from: "In Progress", status: "Done" },
+			],
+		});
+		expect(getTaskStatistics([done, broken], [], statuses, undefined, { now, days: 7 }).period).toMatchObject({
+			completed: 0,
+			unknown: 1,
+		});
+	});
 	test("handles 100% completion correctly", () => {
 		const tasks: Task[] = [
 			createTask({ id: "task-1", title: "Task 1", status: "Done" }),

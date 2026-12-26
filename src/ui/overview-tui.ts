@@ -5,6 +5,15 @@ import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { getStatusIcon } from "./status-icon.ts";
 import { createScreen, formatTuiTitle } from "./tui.ts";
 
+function healthRemainder(stats: TaskStatistics) {
+	const h = stats.projectHealth;
+	const { waiting: w, unblockers, unblockerCount } = stats;
+	return `\nWaiting for review: ${w.total} (questions: ${w.questions}, decisions: ${w.proposals}, drafts: ${w.drafts})\nUnblock next (${unblockerCount}): ${unblockers.map((row) => `${row.id} [${row.blocked ? "blocked" : row.status}${row.needsFeedback ? ", needs feedback" : ""}] → ${row.count}`).join(", ")}\nBlocked: ${h.blockedCount} · Stale: ${h.staleCount}\n`;
+}
+function periodSummary(s: TaskStatistics) {
+	const p = s.period;
+	return `Board: ${s.boardTasks} · Total incl. archived completions: ${s.totalTasks}\n${p.days === null ? "All time" : `${p.days} days`} · Created: ${p.created} · Completed in period: ${p.completed} · Unknown dates: ${p.unknown}\nAverage completion: ${p.averageDays === null ? "—" : `${p.averageDays} days`} (${p.durationSamples} samples)`;
+}
 const priorityColors: Record<string, string> = {
 	high: "red",
 	medium: "yellow",
@@ -33,9 +42,11 @@ export async function renderOverviewTui(
 	statistics: TaskStatistics,
 	projectName: string,
 	statuses: readonly string[],
+	plain = false,
+	calculate?: (days: number | null) => TaskStatistics,
 ): Promise<void> {
 	// If not in TTY, fall back to plain text output
-	if (!process.stdout.isTTY) {
+	if (plain || !process.stdout.isTTY) {
 		renderPlainTextOverview(statistics, projectName);
 		return;
 	}
@@ -57,7 +68,7 @@ export async function renderOverviewTui(
 			left: "center",
 			width: "shrink",
 			height: 3,
-			content: `{center}{bold}${projectName} - Project Overview{/bold}{/center}`,
+			content: `{center}{bold}${projectName} - Project Overview{/bold}  [1–4] 7/30/90/all  [Tab] Panel  [q] Quit{/center}`,
 			tags: true,
 			style: {},
 		});
@@ -181,7 +192,7 @@ export async function renderOverviewTui(
 			mouse: true,
 		});
 
-		let healthContent = `{bold}Average Task Age:{/bold} ${statistics.projectHealth.averageTaskAge} days\n\n`;
+		let healthContent = `{bold}Average Task Age:{/bold} ${statistics.projectHealth.ageSamples ? `${statistics.projectHealth.averageTaskAge} days` : "—"}\n\n`;
 
 		healthContent += "{bold}Stale Tasks:{/bold} {gray-fg}(>30 days without updates){/gray-fg}\n";
 		if (statistics.projectHealth.staleTasks.length > 0) {
@@ -195,29 +206,44 @@ export async function renderOverviewTui(
 		healthContent += "\n{bold}Blocked Tasks:{/bold} {gray-fg}(waiting on dependencies){/gray-fg}\n";
 		if (statistics.projectHealth.blockedTasks.length > 0) {
 			for (const task of statistics.projectHealth.blockedTasks) {
-				healthContent += `  {red-fg}${task.id}{/red-fg} - ${task.title.substring(0, 35)}${task.title.length > 35 ? "..." : ""}\n`;
+				healthContent += `  {red-fg}${task.id}{/red-fg} - ${task.title.substring(0, 35)}${task.title.length > 35 ? "..." : ""}${task.missingDependencies?.length ? ` · Unresolved dependencies ${task.missingDependencies.join(", ")}` : ""}\n`;
 			}
 		} else {
 			healthContent += "  {green-fg}No blocked tasks{/green-fg}\n";
 		}
+		healthContent = healthRemainder(statistics) + healthContent;
 		healthBox.setContent(healthContent);
 
 		// Instructions at bottom
-		box({
+		const periodBox = box({
 			parent: container,
 			bottom: 0,
 			left: 0,
 			width: "100%",
 			height: 3,
-			content: "{center}Press q or Esc to exit{/center}",
+			content: periodSummary(statistics),
 			tags: true,
 			style: {
 				fg: "gray",
 			},
 		});
 
+		if (calculate)
+			[7, 30, 90, null].forEach((days, i) => {
+				screen.key([String(i + 1)], () => {
+					periodBox.setContent(periodSummary(calculate(days)));
+					screen.render();
+				});
+			});
 		// Focus on status box for scrolling
 		statusBox.focus();
+		const panels = [statusBox, priorityBox, activityBox, healthBox];
+		let selected = 0;
+		screen.key(["tab"], () => {
+			selected = (selected + 1) % panels.length;
+			panels[selected]?.focus();
+			screen.render();
+		});
 
 		// Exit handlers
 		screen.key(["escape", "q", "C-c"], () => {
@@ -271,8 +297,11 @@ function renderPlainTextOverview(statistics: TaskStatistics, projectName: string
 		console.log("    No tasks updated in the last 7 days");
 	}
 
-	console.log("\nProject Health:");
-	console.log(`  Average Task Age: ${statistics.projectHealth.averageTaskAge} days`);
+	console.log(periodSummary(statistics));
+	console.log(`\nProject Health:${healthRemainder(statistics)}`);
+	console.log(
+		`  Average Task Age: ${statistics.projectHealth.ageSamples ? `${statistics.projectHealth.averageTaskAge} days` : "—"}`,
+	);
 
 	console.log("\n  Stale Tasks (>30 days without updates):");
 	if (statistics.projectHealth.staleTasks.length > 0) {
@@ -286,7 +315,9 @@ function renderPlainTextOverview(statistics: TaskStatistics, projectName: string
 	console.log("\n  Blocked Tasks (waiting on dependencies):");
 	if (statistics.projectHealth.blockedTasks.length > 0) {
 		for (const task of statistics.projectHealth.blockedTasks) {
-			console.log(`    ${task.id} - ${task.title}`);
+			console.log(
+				`    ${task.id} - ${task.title}${task.missingDependencies?.length ? ` · Unresolved dependencies ${task.missingDependencies.join(", ")}` : ""}`,
+			);
 		}
 	} else {
 		console.log("    No blocked tasks");

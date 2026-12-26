@@ -5442,9 +5442,13 @@ export class Core {
 	 * Load and process all tasks with the same logic as CLI overview
 	 * This method extracts the common task loading logic for reuse
 	 */
-	async loadAllTasksForStatistics(
-		progressCallback?: (msg: string) => void,
-	): Promise<{ tasks: Task[]; drafts: Task[]; statuses: string[]; priorities: string[] }> {
+	async loadAllTasksForStatistics(progressCallback?: (msg: string) => void): Promise<{
+		tasks: Task[];
+		drafts: Task[];
+		statuses: string[];
+		priorities: string[];
+		ambiguousIds: ReadonlySet<string>;
+	}> {
 		const snapshot = await this.loadTaskCorpusSnapshot(progressCallback);
 		const config = snapshot.config;
 		const statuses = (config?.statuses || DEFAULT_STATUSES) as string[];
@@ -5456,7 +5460,7 @@ export class Core {
 		progressCallback?.("Loading drafts...");
 		const drafts = await this.fs.listDrafts();
 
-		return { tasks, drafts, statuses: statuses as string[], priorities };
+		return { tasks, drafts, statuses, priorities, ambiguousIds: snapshot.identityIndex.getContestedIds() };
 	}
 
 	/**

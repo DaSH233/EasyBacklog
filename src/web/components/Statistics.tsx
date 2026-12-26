@@ -32,6 +32,7 @@ const Statistics: React.FC<StatisticsProps> = ({
 	dateFormat,
 }) => {
   const { t } = useTranslation();
+	const [days, setDays] = useState("all");
 	const [statistics, setStatistics] = useState<StatisticsData | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
@@ -74,7 +75,7 @@ const Statistics: React.FC<StatisticsProps> = ({
 				}, 800); // 800ms so users can actually read each message
 
 				// Fetch data (this happens in parallel with message cycling)
-				const data = await apiClient.fetchStatistics();
+				const data = await apiClient.fetchStatistics(days);
 				
 				// Stop the message cycling once data arrives
 				if (messageInterval) {
@@ -104,7 +105,7 @@ const Statistics: React.FC<StatisticsProps> = ({
 				clearInterval(messageInterval);
 			}
 		};
-	}, [statuses, tasks]);
+	}, [statuses, tasks, days]);
 
 	if (loading || externalLoading) {
 		return (
@@ -139,29 +140,42 @@ const Statistics: React.FC<StatisticsProps> = ({
 		);
 	}
 
-	const TaskPreview = ({ task, showDate, onClick }: { task: Task; showDate: 'created' | 'updated'; onClick?: () => void }) => {
-  const { t } = useTranslation();
-		const displayDate = showDate === 'created' ? task.createdDate : task.updatedDate || task.createdDate;
+	const TaskPreview = ({
+		task,
+		showDate,
+		onClick,
+	}: {
+		task: Task & { missingDependencies?: string[] };
+		showDate: "created" | "updated";
+		onClick?: () => void;
+	}) => {
+		const { t } = useTranslation();
+		const displayDate = showDate === "created" ? task.createdDate : task.updatedDate || task.createdDate;
 
 		return (
-			<div 
-				key={task.id} 
+			<div
+				key={task.id}
 				className={`flex items-center space-x-3 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg transition-colors duration-200 ${
-					onClick ? 'hover:bg-gray-100 dark:hover:bg-gray-600/50 cursor-pointer' : ''
+					onClick ? "hover:bg-gray-100 dark:hover:bg-gray-600/50 cursor-pointer" : ""
 				}`}
 				onClick={onClick}
 			>
 				<StatusIcon status={task.status} />
 				<div className="flex-1 min-w-0">
 					<p className="font-medium text-gray-900 dark:text-gray-100 truncate">{task.title}</p>
+					{task.missingDependencies?.length ? (
+						<span className="text-xs text-red-600">
+							{t("Unresolved dependencies")} · {task.missingDependencies.join(", ")}
+						</span>
+					) : null}
 					<p className="text-sm text-gray-500 dark:text-gray-400">
-						{task.id} • {showDate === 'created' ? t("Created") : t("Updated")} <StoredDate value={displayDate} dateFormat={dateFormat} />
+						{task.id} • {showDate === "created" ? t("Created") : t("Updated")}{" "}
+						<StoredDate value={displayDate} dateFormat={dateFormat} />
 					</p>
 				</div>
 			</div>
 		);
 	};
-
 	const StatusIcon = ({ status }: { status: string }) => {
 		if (isTerminalStatus(status, statuses)) {
 			return (
@@ -252,9 +266,95 @@ const Statistics: React.FC<StatisticsProps> = ({
 				<h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
 					{projectName ? t("{project} Statistics", { project: projectName }) : t("Project Statistics")}
 				</h1>
-				<p className="text-gray-600 dark:text-gray-400">{t("Overview of your project's task metrics and activity")}</p>
+				<div className="mt-3 flex flex-wrap justify-center gap-2">
+					{["7", "30", "90", "all"].map((value) => (
+						<button
+							key={value}
+							type="button"
+							aria-pressed={days === value}
+							onClick={() => setDays(value)}
+							className={
+								"rounded-lg px-3 py-1 text-sm " +
+								(days === value ? "bg-blue-600 text-white" : "bg-gray-100 dark:bg-gray-700")
+							}
+						>
+							{value === "all" ? t("All time") : t("{n} days", { n: value })}
+						</button>
+					))}
+				</div>
 			</div>
 
+			{statistics.period && (
+				<dl className="grid grid-cols-2 gap-4 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800 lg:grid-cols-4">
+					{[
+						[t("Created in period"), statistics.period.created],
+						[t("Completed in period"), statistics.period.completed],
+						[
+							t("Average completion (days)"),
+							(statistics.period.averageDays ?? "—") +
+								" · " +
+								t("{n} samples", { n: String(statistics.period.durationSamples) }),
+						],
+						[t("Completion date unknown"), statistics.period.unknown],
+					].map(([label, value]) => (
+						<div key={label}>
+							<dt className="text-sm text-gray-500 dark:text-gray-400">{label}</dt>
+							<dd className="font-semibold tabular-nums">{value}</dd>
+						</div>
+					))}
+				</dl>
+			)}
+			{statistics.waiting && (
+				<section className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+					<div className="flex flex-wrap gap-4 text-sm">
+						<strong>
+							{t("Waiting for review")} · {statistics.waiting.total}
+						</strong>
+						<span>
+							{t("Needs feedback")} {statistics.waiting.questions}
+						</span>
+						<span>
+							{t("Proposed decisions")} {statistics.waiting.proposals}
+						</span>
+						<span>
+							{t("Drafts")} {statistics.waiting.drafts}
+						</span>
+					</div>
+					{statistics.unblockerCount > 0 && (
+						<>
+							<h3 className="font-semibold mt-3">
+								{t("Unblock next")} · {statistics.unblockerCount}
+							</h3>
+							{statistics.unblockers.map((row) => (
+								<button
+									key={row.id}
+									className="flex w-full gap-3 items-center py-2 text-left text-sm hover:text-blue-600"
+									type="button"
+									onClick={() => {
+										const task = tasks?.find((t) => t.id === row.id);
+										if (task && onEditTask) onEditTask(task);
+										else window.location.assign("/tasks/" + encodeURIComponent(row.id));
+									}}
+								>
+									<span className="flex-1 truncate">
+										{row.id} · {row.title}
+									</span>
+									<span>
+										{row.blocked ? t("Blocked") : row.status}
+										{row.needsFeedback ? " · " + t("Needs feedback") : ""}
+									</span>
+									<strong>{t("Unlocks {n}", { n: String(row.count) })}</strong>
+								</button>
+							))}
+							{statistics.unblockerCount > statistics.unblockers.length && (
+								<a href="/" className="text-sm text-blue-600">
+									{t("Show all ({count})", { count: statistics.unblockerCount })}
+								</a>
+							)}
+						</>
+					)}
+				</section>
+			)}
 			{/* Key Metrics Cards */}
 			<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
 				{/* Total Tasks */}
@@ -267,7 +367,8 @@ const Statistics: React.FC<StatisticsProps> = ({
 						</div>
 						<div className="ml-4">
 							<p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{statistics.totalTasks}</p>
-							<p className="text-gray-600 dark:text-gray-400 text-sm">{t("Total Tasks")}</p>
+							<p className="text-gray-600 dark:text-gray-400 text-sm">{t("Total incl. archived completions")}</p>
+<p className="text-sm text-gray-600 dark:text-gray-400">{t("On board")} · {statistics.boardTasks}</p>
 						</div>
 					</div>
 				</div>
@@ -447,24 +548,24 @@ const Statistics: React.FC<StatisticsProps> = ({
 					<div className="flex items-center space-x-4 text-sm">
 						<div className="flex items-center space-x-1">
 							<span className="text-gray-600 dark:text-gray-400">{t("Avg age:")}</span>
-							<span className="font-medium text-gray-900 dark:text-gray-100">{statistics.projectHealth.averageTaskAge}d</span>
+							<span className="font-medium text-gray-900 dark:text-gray-100">{statistics.projectHealth.ageSamples ? statistics.projectHealth.averageTaskAge + "d" : "—"}</span>
 						</div>
 						
-						{statistics.projectHealth.staleTasks.length > 0 && (
+						{statistics.projectHealth.staleCount > 0 && (
 							<div className="flex items-center space-x-1">
 								<div className="w-2 h-2 bg-yellow-500 rounded-circle"></div>
-								<span className="font-medium text-yellow-700 dark:text-yellow-400">{statistics.projectHealth.staleTasks.length}{" "}{t("stale")}</span>
+								<span className="font-medium text-yellow-700 dark:text-yellow-400">{statistics.projectHealth.staleCount}{" "}{t("stale")}</span>
 							</div>
 						)}
 						
-						{statistics.projectHealth.blockedTasks.length > 0 && (
+						{statistics.projectHealth.blockedCount > 0 && (
 							<div className="flex items-center space-x-1">
 								<div className="w-2 h-2 bg-red-500 rounded-circle"></div>
-								<span className="font-medium text-red-700 dark:text-red-400">{statistics.projectHealth.blockedTasks.length}{" "}{t("blocked")}</span>
+								<span className="font-medium text-red-700 dark:text-red-400">{statistics.projectHealth.blockedCount}{" "}{t("blocked")}</span>
 							</div>
 						)}
 						
-						{statistics.projectHealth.staleTasks.length === 0 && statistics.projectHealth.blockedTasks.length === 0 && (
+						{statistics.projectHealth.staleCount === 0 && statistics.projectHealth.blockedCount === 0 && (
 							<div className="flex items-center space-x-1">
 								<div className="w-2 h-2 bg-green-500 rounded-circle"></div>
 								<span className="font-medium text-green-700 dark:text-green-400">{t("All good!")}</span>
@@ -474,11 +575,11 @@ const Statistics: React.FC<StatisticsProps> = ({
 				</div>
 				
 				{/* Expandable task lists - only show if there are issues */}
-				{(statistics.projectHealth.staleTasks.length > 0 || statistics.projectHealth.blockedTasks.length > 0) && (
+				{(statistics.projectHealth.staleCount > 0 || statistics.projectHealth.blockedCount > 0) && (
 					<div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
 						<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 							{/* Stale Tasks */}
-							{statistics.projectHealth.staleTasks.length > 0 && (
+							{statistics.projectHealth.staleCount > 0 && (
 								<div>
 									<h4 className="font-medium text-yellow-700 dark:text-yellow-400 mb-3 text-sm">{t("Stale Tasks (>30 days)")}</h4>
 									<p className="text-xs text-gray-600 dark:text-gray-400 mb-3">{t("Tasks that haven't been updated in over 30 days and may need attention or archiving")}</p>
@@ -491,16 +592,16 @@ const Statistics: React.FC<StatisticsProps> = ({
 												onClick={onEditTask ? () => onEditTask(task) : undefined}
 											/>
 										))}
-										{statistics.projectHealth.staleTasks.length > 3 && (
+										{statistics.projectHealth.staleCount > 3 && (
 											<p className="text-xs text-gray-500 dark:text-gray-400 px-3">
-												+{statistics.projectHealth.staleTasks.length - 3}{" "}{t("more stale tasks")}</p>
+												+{statistics.projectHealth.staleCount - 3}{" "}{t("more stale tasks")}</p>
 										)}
 									</div>
 								</div>
 							)}
 
 							{/* Blocked Tasks */}
-							{statistics.projectHealth.blockedTasks.length > 0 && (
+							{statistics.projectHealth.blockedCount > 0 && (
 								<div>
 									<h4 className="font-medium text-red-700 dark:text-red-400 mb-3 text-sm">{t("Blocked Tasks")}</h4>
 									<p className="text-xs text-gray-600 dark:text-gray-400 mb-3">{t("Tasks that cannot progress because their dependencies are not yet completed")}</p>
@@ -513,9 +614,9 @@ const Statistics: React.FC<StatisticsProps> = ({
 												onClick={onEditTask ? () => onEditTask(task) : undefined}
 											/>
 										))}
-										{statistics.projectHealth.blockedTasks.length > 3 && (
+										{statistics.projectHealth.blockedCount > 3 && (
 											<p className="text-xs text-gray-500 dark:text-gray-400 px-3">
-												+{statistics.projectHealth.blockedTasks.length - 3}{" "}{t("more blocked tasks")}</p>
+												+{statistics.projectHealth.blockedCount - 3}{" "}{t("more blocked tasks")}</p>
 										)}
 									</div>
 								</div>

@@ -1,21 +1,18 @@
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import type { Document, Task } from "../types/index.ts";
-import { createReadinessGraph, getTaskReadiness } from "../utils/readiness.ts";
+import { createReadinessGraph } from "../utils/readiness.ts";
 import { newestOpenQuestion } from "../utils/task-questions.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { createStatusResolver, isTerminalStatus } from "../utils/terminal-status.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import type { Core } from "./backlog.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
+import { lastCompletion, pendingWork } from "./statistics.ts";
 
 function summary({ id, title, status, priority, createdDate, updatedDate }: Task) {
 	return { id, title, status, priority, createdDate, updatedDate };
 }
-export type OverviewItem = ReturnType<typeof summary>;
-
-function recency(task: Task) {
-	return parseStoredUtcDate(task.updatedDate || task.createdDate)?.getTime() ?? 0;
-}
+export type OverviewItem = ReturnType<typeof summary> & { completedAt?: string; missingDependencies?: string[] };
 
 /** Use the same resolved board snapshot for workflow counts, questions and readiness.
  * Archived dependencies can satisfy a task but never contribute to board totals. */
@@ -30,8 +27,10 @@ export function computeProjectOverview(corpus: TaskCorpusSnapshot, documents: Do
 		ambiguousIds: identityIndex?.getContestedIds(),
 		archivedTasks: identityIndex?.getTasks(true).filter((t) => t.source === "archived") ?? corpus.archivedTasks,
 	});
+	const { readiness: readinessByTask, summary: pending } = pendingWork(tasks, documents, drafts, graph);
 	const counts = new Map<string, number>(statuses.map((status) => [status, 0]));
-	const completed: Task[] = [];
+	const now = new Date();
+	const completed: OverviewItem[] = [];
 	const inProgress: OverviewItem[] = [];
 	const upNext: OverviewItem[] = [];
 	const blocked: OverviewItem[] = [];
@@ -39,11 +38,13 @@ export function computeProjectOverview(corpus: TaskCorpusSnapshot, documents: Do
 	for (const task of tasks) {
 		const status = resolve(task.status);
 		counts.set(status, (counts.get(status) ?? 0) + 1);
-		if (isTerminalStatus(status, statuses)) completed.push(task);
-		else {
-			const readiness = getTaskReadiness(task, graph);
-			if (readiness.isBlocked) blocked.push(summary(task));
-			if (readiness.isReady) upNext.push(summary(task));
+		if (isTerminalStatus(status, statuses)) {
+			const at = graph.isAmbiguous(task.id) ? undefined : lastCompletion(task, statuses, now);
+			completed.push({ ...summary(task), completedAt: at === undefined ? undefined : new Date(at).toISOString() });
+		} else {
+			const readiness = readinessByTask.get(task);
+			if (readiness?.isBlocked) blocked.push({ ...summary(task), missingDependencies: readiness.missingDependencies });
+			if (readiness?.isReady) upNext.push(summary(task));
 			if (status !== statuses[0]) inProgress.push(summary(task));
 		}
 		const open = newestOpenQuestion(task);
@@ -51,6 +52,7 @@ export function computeProjectOverview(corpus: TaskCorpusSnapshot, documents: Do
 			questions.push({ ...summary(task), index: open.question.index, body: open.question.body, more: open.more });
 	}
 	return {
+		...pending,
 		statuses: Array.from(counts, ([status, count]) => ({ status, count })),
 		total: tasks.length,
 		done: completed.length,
@@ -59,9 +61,14 @@ export function computeProjectOverview(corpus: TaskCorpusSnapshot, documents: Do
 		blocked,
 		upNext,
 		recentlyCompleted: completed
-			.sort((a, b) => recency(b) - recency(a) || b.id.localeCompare(a.id, undefined, { numeric: true }))
-			.slice(0, 5)
-			.map(summary),
+			.sort(
+				(a, b) =>
+					(b.completedAt ?? "").localeCompare(a.completedAt ?? "") ||
+					(parseStoredUtcDate(b.updatedDate || b.createdDate)?.getTime() ?? 0) -
+						(parseStoredUtcDate(a.updatedDate || a.createdDate)?.getTime() ?? 0) ||
+					b.id.localeCompare(a.id, undefined, { numeric: true }),
+			)
+			.slice(0, 5),
 		proposed: documents
 			.filter((doc) => !doc.archived && doc.type === "decision" && doc.decisionStatus === "proposed")
 			.map(({ id, title }) => ({ id, title })),

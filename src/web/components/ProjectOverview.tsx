@@ -96,10 +96,16 @@ export default function ProjectOverview({ dataVersion, isLoading, dateFormat, on
 				<span className="min-w-0 flex-1 truncate" title={item.title}>
 					{item.title}
 				</span>
-				{showDate ? (
+				{item.missingDependencies?.length ? (
+					<span className={muted}>
+						{t("Unresolved dependencies")} · {item.missingDependencies.join(", ")}
+					</span>
+				) : showDate && !draft && !item.completedAt ? (
+					<span className={muted}>{t("Completion date unknown")}</span>
+				) : showDate ? (
 					<StoredDate
 						className={muted}
-						value={draft ? item.createdDate : item.updatedDate || item.createdDate}
+						value={draft ? item.createdDate : item.completedAt || ""}
 						dateFormat={dateFormat}
 						compact
 					/>
@@ -174,6 +180,40 @@ export default function ProjectOverview({ dataVersion, isLoading, dateFormat, on
 							))}
 						</div>
 					</section>
+					{data.waiting && (
+						<section className={panel + " p-4"}>
+							<h3 className="font-semibold px-2">
+								{t("Waiting for review")} · {data.waiting.total}
+							</h3>
+							<div className="flex flex-wrap gap-x-4 text-sm px-2 pt-2">
+								<span>
+									{t("Needs feedback")} {data.waiting.questions}
+								</span>
+								<span>
+									{t("Proposed decisions")} {data.waiting.proposals}
+								</span>
+								<span>
+									{t("Drafts")} {data.waiting.drafts}
+								</span>
+							</div>
+						</section>
+					)}
+					{!!data.unblockers?.length && (
+						<Group title={t("Unblock next")} count={data.unblockerCount}>
+							{data.unblockers.map((item) => (
+								<button className={button} key={item.id} type="button" onClick={() => onOpen(item.id)}>
+									<span className="truncate flex-1">
+										{item.id} · {item.title}
+									</span>
+									<span className={muted}>
+										{item.blocked ? t("Blocked") : item.status}
+										{item.needsFeedback ? " · " + t("Needs feedback") : ""}
+									</span>
+									<strong>{t("Unlocks {n}", { n: String(item.count) })}</strong>
+								</button>
+							))}
+						</Group>
+					)}
 					{!!data.questions.length && (
 						<Group
 							title={t("Needs feedback")}

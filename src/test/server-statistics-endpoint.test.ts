@@ -131,6 +131,25 @@ describe("BacklogServer statistics endpoint", () => {
 		await safeCleanup(testDir);
 	});
 
+	it("checks the time window and omits full histories in HTTP and CLI statistics", async () => {
+		const url = `http://127.0.0.1:${serverPort}/api/statistics`;
+		expect((await fetch(`${url}?days=0`)).status).toBe(400);
+		const response = await fetch(`${url}?days=30`);
+		expect(response.status).toBe(200);
+		const stats = await response.json();
+		expect(stats).toMatchObject({ boardTasks: 1, totalTasks: 2, period: { days: 30 }, waiting: { drafts: 1 } });
+		expect(JSON.stringify(stats)).not.toContain("workflowHistory");
+		const output = await $`bun ${getTestCliPath()} statistics --days 30 --json`.cwd(testDir).quiet();
+		const result = JSON.parse(output.stdout.toString());
+		expect(result).toMatchObject({
+			kind: "statistics",
+			schemaVersion: 1,
+			period: { days: 30 },
+			waiting: stats.waiting,
+			boardTasks: stats.boardTasks,
+		});
+		expect(output.stdout.toString()).not.toContain("workflowHistory");
+	});
 	it("reuses branch state while reconciling cached working-copy tasks across statistics requests", async () => {
 		if (!server) throw new Error("Server not started");
 		const core = (server as unknown as { core: Core }).core;

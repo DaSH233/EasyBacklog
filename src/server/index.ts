@@ -18,7 +18,7 @@ import { MilestoneOperationError, MilestoneOperations } from "../core/milestone-
 import { buildMilestoneMatchKeys, keySetsIntersect } from "../core/milestones.ts";
 import { loadProjectOverview } from "../core/overview.ts";
 import type { SearchService } from "../core/search-service.ts";
-import { getTaskStatistics } from "../core/statistics.ts";
+import { getTaskStatistics, statisticsDays } from "../core/statistics.ts";
 import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { isCreateLockError, isTaskLockError } from "../file-system/operations.ts";
@@ -642,7 +642,7 @@ export class BacklogServer {
 						},
 					},
 					"/api/statistics": {
-						GET: async () => await this.handleGetStatistics(),
+						GET: async (req: Request) => this.handleGetStatistics(req),
 					},
 					"/api/status": {
 						GET: async () => await this.handleGetStatus(),
@@ -2339,7 +2339,13 @@ export class BacklogServer {
 		}
 	}
 
-	private async handleGetStatistics(): Promise<Response> {
+	private async handleGetStatistics(req: Request): Promise<Response> {
+		let days: number | null;
+		try {
+			days = statisticsDays(new URL(req.url).searchParams.get("days") ?? undefined);
+		} catch (error) {
+			return Response.json({ error: String(error) }, { status: 400 });
+		}
 		try {
 			const servicesWereReady = this.servicesInitialized;
 			const store = await this.getContentStoreInstance();
@@ -2354,7 +2360,11 @@ export class BacklogServer {
 			const priorities = currentConfig?.priorities ?? corpusConfig?.priorities ?? [];
 
 			// Calculate statistics using the exact same function as CLI
-			const statistics = getTaskStatistics(tasks, drafts, statuses, priorities);
+			const statistics = getTaskStatistics(tasks, drafts, statuses, priorities, {
+				days,
+				documents: store.getDocuments(),
+				ambiguousIds: corpus.identityIndex?.getContestedIds(),
+			});
 
 			// Convert Maps to objects for JSON serialization
 			const response = {
@@ -2366,7 +2376,10 @@ export class BacklogServer {
 				projectHealth: {
 					...statistics.projectHealth,
 					staleTasks: statistics.projectHealth.staleTasks.map(taskRow),
-					blockedTasks: statistics.projectHealth.blockedTasks.map(taskRow),
+					blockedTasks: statistics.projectHealth.blockedTasks.map((t) => ({
+						...taskRow(t),
+						missingDependencies: t.missingDependencies,
+					})),
 				},
 				statusCounts: Object.fromEntries(statistics.statusCounts),
 				priorityCounts: Object.fromEntries(statistics.priorityCounts),

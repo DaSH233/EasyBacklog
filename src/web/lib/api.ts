@@ -719,12 +719,12 @@ export class ApiClient {
 		return this.fetchJson<ProjectOverviewData>(`${API_BASE}/overview`);
 	}
 
-	async fetchStatistics(): Promise<
-		TaskStatistics & { statusCounts: Record<string, number>; priorityCounts: Record<string, number> }
-	> {
+	async fetchStatistics(
+		days = "all",
+	): Promise<TaskStatistics & { statusCounts: Record<string, number>; priorityCounts: Record<string, number> }> {
 		return this.fetchJson<
 			TaskStatistics & { statusCounts: Record<string, number>; priorityCounts: Record<string, number> }
-		>(`${API_BASE}/statistics`);
+		>(`${API_BASE}/statistics?days=${encodeURIComponent(days)}`);
 	}
 
 	async checkStatus(): Promise<InitializationStatus> {

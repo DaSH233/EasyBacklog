@@ -6380,6 +6380,21 @@ program
 		}
 	});
 
+program
+	.command("statistics")
+	.description("show current totals and observed activity in a UTC time window")
+	.option("--days <days>", "1-3650 days or all (default: all)")
+	.option("--plain", "print text without opening the terminal UI")
+	.option("--json", "print versioned statistics as JSON")
+	.action(async (options) => {
+		try {
+			const { runOverviewCommand } = await import("./commands/overview.ts");
+			await runOverviewCommand(new Core(await requireProjectRoot()), { ...options, plain: isPlainRequested(options) });
+		} catch (error) {
+			reportCommandFailure("Failed to display statistics", error);
+		}
+	});
+
 // Overview command for statistics
 program
 	.command("overview")
