@@ -401,7 +401,9 @@ describe("generateMilestoneGroupedBoard", () => {
 			},
 		];
 
+		if (tasks[1]) tasks[1].ordinal = 1000;
 		const board = generateMilestoneGroupedBoard(tasks, ["To Do"], milestones, "Test Project");
+		expect(board.indexOf("**TASK-2**")).toBeLessThan(board.indexOf("**TASK-1**"));
 		expect(board.match(/## Release 1\.0 \(\d+ tasks\)/g)?.length).toBe(1);
 		expect(board).toContain("**TASK-1** - By ID");
 		expect(board).toContain("**TASK-2** - By title");
@@ -446,6 +448,7 @@ describe("generateMilestoneGroupedBoard", () => {
 		];
 
 		const board = generateMilestoneGroupedBoard(tasks, ["To Do"], milestones, "Test Project");
-		expect(board.match(/## Shared \(\d+ tasks\)/g)?.length).toBe(2);
+		expect(board).toContain("## Shared (m-2) (1 tasks)");
+		expect(board).toContain("## Shared (1 tasks)");
 	});
 });

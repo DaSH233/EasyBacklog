@@ -452,6 +452,7 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 			const maxColumnWidth = config?.maxColumnWidth || 20;
 			milestoneEntities = await options.core.filesystem.listMilestones();
 			milestoneFilterModel = buildTaskViewerMilestoneFilterModel(milestoneEntities);
+			const archivedMilestones = options.milestoneMode ? await options.core.filesystem.listArchivedMilestones() : [];
 			const kanbanTasks = getRenderableTasks();
 			const statuses = kanbanStatuses;
 
@@ -492,6 +493,7 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 						emitBoardUpdate();
 					},
 					milestoneMode: options.milestoneMode,
+					archivedMilestones,
 					milestoneEntities,
 					startupWarning,
 					dateFormat: config?.dateFormat,

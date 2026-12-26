@@ -7,6 +7,12 @@ import {
 	generateMilestoneGroupedBoard,
 } from "../board.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
+import {
+	createMilestoneLaneResolver,
+	getMilestoneLabel,
+	milestoneKey,
+	sortTasksForStatus,
+} from "../core/milestones.ts";
 import { needsCompletionOverride } from "../core/task-completion.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
@@ -327,6 +333,7 @@ export async function renderBoardTui(
 		}) => void;
 		milestoneMode?: boolean;
 		milestoneEntities?: Milestone[];
+		archivedMilestones?: Milestone[];
 		startupWarning?: string;
 		dateFormat?: string;
 		hideEmptyColumns?: boolean;
@@ -336,6 +343,12 @@ export async function renderBoardTui(
 		taskComposer?: (options: TaskComposerOptions) => Promise<Task | null>;
 	},
 ): Promise<void> {
+	const active = options?.milestoneEntities ?? [];
+	const laneFor = createMilestoneLaneResolver(active, options?.archivedMilestones ?? []);
+	const lanes = ["", ...active.map((m) => m.id)];
+	const laneLabel = (id: string) =>
+		(id ? getMilestoneLabel(id, active) : NO_MILESTONE_FILTER_LABEL).replace(/[{}\r\n]/g, " ");
+	const laneKey = (task: Task) => milestoneKey(laneFor(task.milestone));
 	if (!process.stdout.isTTY) {
 		const projectName = options?.projectName?.trim() || "Project";
 		// The piped board is the same view, so it hides the same columns the TUI hides.
@@ -345,7 +358,7 @@ export async function renderBoardTui(
 			: statuses;
 		if (options?.milestoneMode) {
 			console.log(
-				generateMilestoneGroupedBoard(initialTasks, visibleStatuses, options.milestoneEntities ?? [], projectName),
+				generateMilestoneGroupedBoard(initialTasks, visibleStatuses, active, projectName, options.archivedMilestones),
 			);
 		} else {
 			console.log(generateKanbanBoardWithMetadata(initialTasks, visibleStatuses, projectName));
@@ -379,8 +392,27 @@ export async function renderBoardTui(
 		let currentColumnsData: ColumnData[] = [];
 		let configuredWorkflowStatuses = [...statuses];
 		let currentStatuses = initialColumns.map((column) => column.status);
-		const prepareCurrentColumns = (tasks: Task[]) =>
-			prepareBoardColumns(tasks, configuredWorkflowStatuses, currentStatuses);
+		const laneRanks = new Map(lanes.map((lane, i) => [milestoneKey(lane), i]));
+		const laneRank = (task: Task) => {
+			const key = laneKey(task);
+			let rank = laneRanks.get(key);
+			if (rank === undefined) {
+				rank = laneRanks.size;
+				laneRanks.set(key, rank);
+			}
+			return rank;
+		};
+		const prepareCurrentColumns = (tasks: Task[]) => {
+			if (!options?.milestoneMode) return prepareBoardColumns(tasks, configuredWorkflowStatuses, currentStatuses);
+			const { orderedStatuses, groupedTasks } = buildKanbanStatusGroups(tasks, currentStatuses);
+			for (const task of tasks) laneRank(task);
+			return orderedStatuses.map((status) => ({
+				status,
+				tasks: sortTasksForStatus(groupedTasks.get(status) ?? [], status, configuredWorkflowStatuses).sort(
+					(a, b) => laneRank(a) - laneRank(b),
+				),
+			}));
+		};
 		let hideEmptyColumns = options?.hideEmptyColumns ?? false;
 		let pendingSettingWrite: Promise<void> | null = null;
 		let currentCol = 0;
@@ -448,7 +480,7 @@ export async function renderBoardTui(
 			new Set([
 				...availableMilestones,
 				...initialTasks
-					.map((task) => task.milestone?.trim())
+					.map((task) => (options?.milestoneMode ? laneFor(task.milestone) : task.milestone?.trim()))
 					.filter((milestone): milestone is string => Boolean(milestone && milestone.length > 0))
 					.map((milestone) => resolveMilestoneLabel(milestone)),
 			]),
@@ -487,9 +519,13 @@ export async function renderBoardTui(
 			if (!hasActiveSharedFilters()) {
 				filteredTasks = [...currentTasks];
 			} else {
-				const searchIndex = createTaskSearchIndex(currentTasks);
+				const source =
+					options?.milestoneMode && sharedFilters.milestoneFilter
+						? currentTasks.map((task) => ({ ...task, milestone: laneFor(task.milestone) }))
+						: currentTasks;
+				const searchIndex = createTaskSearchIndex(source);
 				filteredTasks = applyTaskFilters(
-					currentTasks,
+					source,
 					{
 						query: sharedFilters.searchQuery,
 						needsFeedback: sharedFilters.needsFeedback,
@@ -518,6 +554,7 @@ export async function renderBoardTui(
 			originalIndex: number;
 			targetStatus: string;
 			targetIndex: number;
+			targetLane?: string;
 			/** Tasks recruited into the move set with M; never contains the grabbed task. */
 			selectedIds: string[];
 			/**
@@ -659,14 +696,26 @@ export async function renderBoardTui(
 			syncColumnSelectionDisplay(column, active);
 		};
 
-		const getFormattedItems = (tasks: Task[]) =>
-			buildRenderedTaskListItems(
+		const getFormattedItems = (tasks: Task[]) => {
+			const items = buildRenderedTaskListItems(
 				tasks,
 				moveOp ? new Set(getMoveSetIds(moveOp)) : undefined,
 				options?.dateFormat,
 				configuredProjects,
 			);
 
+			if (options?.milestoneMode) {
+				let previous: string | undefined;
+				tasks.forEach((task, i) => {
+					const id = laneFor(task.milestone);
+					const prefix = `${(previous === milestoneKey(id) ? "  " : "▸ ") + laneLabel(id)} │ `;
+					items.rich[i] = `{cyan-fg}${prefix}{/}${items.rich[i]}`;
+					items.plain[i] = prefix + items.plain[i];
+					previous = milestoneKey(id);
+				});
+			}
+			return items;
+		};
 		const createColumnViews = (data: ColumnData[]) => {
 			clearColumns();
 			const widthPercent = columnWidthFor(data.length);
@@ -868,10 +917,28 @@ export async function renderBoardTui(
 			const targetColumn = columns.find((c) => c.status === operation.targetStatus);
 			if (targetColumn) {
 				// Create "ghost" tasks with updated status
-				const ghostTasks = blockTasks.map((task) => ({ ...task, status: operation.targetStatus }));
+				const ghostTasks = blockTasks.map((task) => ({
+					...task,
+					status: operation.targetStatus,
+					milestone: operation.targetLane ?? task.milestone,
+				}));
 
 				// Clamp index to valid bounds
-				const safeIndex = Math.max(0, Math.min(operation.targetIndex, targetColumn.tasks.length));
+				let safeIndex = Math.max(0, Math.min(operation.targetIndex, targetColumn.tasks.length));
+				if (operation.targetLane !== undefined) {
+					const key = milestoneKey(operation.targetLane);
+					const rank = laneRanks.get(key) ?? laneRanks.size;
+					let start = 0;
+					let end = 0;
+					for (const task of targetColumn.tasks) {
+						const current = laneRank(task);
+						if (current > rank) break;
+						if (current < rank) start++;
+						end++;
+					}
+					safeIndex = Math.max(start, Math.min(end, safeIndex));
+					operation.targetIndex = safeIndex;
+				}
 				targetColumn.tasks.splice(safeIndex, 0, ...ghostTasks);
 			}
 
@@ -1085,7 +1152,11 @@ export async function renderBoardTui(
 			}
 			if (moveOp) {
 				setFooterContent(
-					" {green-fg}MOVE MODE{/} | {cyan-fg}[←→]{/} Change Column | {cyan-fg}[↑↓]{/} Reorder | {cyan-fg}[Shift+↑↓]{/} Highlight | {cyan-fg}[Shift+M]{/} Select | {cyan-fg}[Enter]{/} Confirm | {cyan-fg}[Esc]{/} Cancel",
+					moveOp.targetLane !== undefined
+						? " MOVE MODE | [ ] Milestone · " +
+								laneLabel(moveOp.targetLane) +
+								" | ←→ Status | ↑↓ Order | Shift+↑↓ Highlight | Shift+M Select | Enter Confirm | Esc Cancel"
+						: " {green-fg}MOVE MODE{/} | {cyan-fg}[←→]{/} Change Column | {cyan-fg}[↑↓]{/} Reorder | {cyan-fg}[Shift+↑↓]{/} Highlight | {cyan-fg}[Shift+M]{/} Select | {cyan-fg}[Enter]{/} Confirm | {cyan-fg}[Esc]{/} Cancel",
 				);
 			} else {
 				const base = getBoardFooterContent({ hasProjects: configuredProjects.length > 0 });
@@ -1198,7 +1269,7 @@ export async function renderBoardTui(
 				new Set([
 					...(options?.availableMilestones ?? []),
 					...currentTasks
-						.map((task) => task.milestone?.trim())
+						.map((task) => (options?.milestoneMode ? laneFor(task.milestone) : task.milestone?.trim()))
 						.filter((milestone): milestone is string => Boolean(milestone && milestone.length > 0))
 						.map((milestone) => resolveMilestoneLabel(milestone)),
 				]),
@@ -1328,6 +1399,29 @@ export async function renderBoardTui(
 			void openFilterPicker("milestone");
 		});
 
+		const shiftLane = (delta: number) => {
+			if (
+				!moveOp ||
+				movePending ||
+				moveOp.targetLane === undefined ||
+				popupOpen ||
+				filterPopupOpen ||
+				modalOpen ||
+				currentFocus === "filters"
+			)
+				return;
+			const index = lanes.indexOf(moveOp.targetLane);
+			const next = lanes[index < 0 ? 0 : index + delta];
+			if (next === undefined) return;
+			moveOp.highlightTaskId = null;
+			moveOp.targetLane = next;
+			moveOp.targetIndex = Number.MAX_SAFE_INTEGER;
+			renderView();
+		};
+		if (options?.milestoneMode) {
+			screen.key(["[", "S-left"], () => shiftLane(-1));
+			screen.key(["]", "S-right"], () => shiftLane(1));
+		}
 		screen.key(["left", "h"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			if (moveOp) {
@@ -1692,7 +1786,7 @@ export async function renderBoardTui(
 			// Snapshot the confirmed placement synchronously, before any await: a watcher
 			// update replacing currentTasks while the write is being prepared must affect
 			// the board, never the batch the user confirmed.
-			const projectedData = getProjectedColumns(currentTasks, operation);
+			const projectedData = getProjectedColumns(options?.milestoneMode ? getFilteredTasks() : currentTasks, operation);
 			const targetColumn = projectedData.find((c) => c.status === operation.targetStatus);
 
 			if (!targetColumn) {
@@ -1701,13 +1795,17 @@ export async function renderBoardTui(
 				return;
 			}
 
-			const orderedTaskIds = targetColumn.tasks.map((task) => task.id);
+			const targetLane = operation.targetLane;
+			const inLane = (task: Task) => targetLane === undefined || laneKey(task) === milestoneKey(targetLane);
+			const orderedTaskIds = targetColumn.tasks.filter(inLane).map((task) => task.id);
 			const taskIds = getMoveSetIds(operation);
 			const targetStatus = operation.targetStatus;
 
 			// No-op guard: the set already sits exactly where the preview lands it.
-			const realColumn = prepareCurrentColumns(currentTasks).find((c) => c.status === operation.targetStatus);
-			const realIds = (realColumn?.tasks ?? []).map((task) => task.id);
+			const realColumn = prepareCurrentColumns(options?.milestoneMode ? getFilteredTasks() : currentTasks).find(
+				(c) => c.status === operation.targetStatus,
+			);
+			const realIds = (realColumn?.tasks ?? []).filter(inLane).map((task) => task.id);
 			if (realIds.length === orderedTaskIds.length && realIds.every((id, index) => id === orderedTaskIds[index])) {
 				moveOp = null;
 				renderView();
@@ -1725,7 +1823,11 @@ export async function renderBoardTui(
 					renderView();
 					return;
 				}
+				const changingLane = targetLane !== undefined && currentTasks.some((t) => taskIds.includes(t.id) && !inLane(t));
+				if (changingLane && targetLane && !(await core.fs.listMilestones()).some((m) => m.id === targetLane))
+					throw new Error("Target milestone is no longer active");
 				const { movedTasks, changedTasks, failures } = await core.moveTasksToStatus({
+					targetMilestone: changingLane ? targetLane || null : undefined,
 					...(force && { force }),
 					taskIds,
 					targetStatus,
@@ -1739,8 +1841,7 @@ export async function renderBoardTui(
 				currentTasks = currentTasks.map((t) => changedTasksMap.get(t.id) ?? t);
 
 				moveOp = null;
-				renderView();
-
+				renderView(operation.taskId);
 				if (failures.length > 0) {
 					const details = failures.map((failure) => `${failure.taskId}: ${failure.reason}`).join("; ");
 					showTransientFooter(` {red-fg}Could not move ${failures.length} of the selected tasks — ${details}{/}`, 6000);
@@ -1751,7 +1852,8 @@ export async function renderBoardTui(
 					console.error("Move failed:", error);
 				}
 				moveOp = null;
-				renderView();
+				renderView(operation.taskId);
+				showTransientFooter(String(error), 6000);
 			} finally {
 				movePending = false;
 				settleMoveWrite();
@@ -1769,7 +1871,7 @@ export async function renderBoardTui(
 				return;
 			}
 
-			if (moveOp.selectedIds.length > 0) {
+			if (moveOp.selectedIds.length > 0 || moveOp.targetLane !== undefined) {
 				await performSetMove();
 				return;
 			}
@@ -1878,6 +1980,7 @@ export async function renderBoardTui(
 				originalIndex: taskIndex,
 				targetStatus: column.status,
 				targetIndex: taskIndex,
+				targetLane: options?.milestoneMode ? laneFor(task.milestone) : undefined,
 				selectedIds: [],
 				highlightTaskId: null,
 			};

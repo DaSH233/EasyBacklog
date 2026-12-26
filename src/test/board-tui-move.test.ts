@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ScreenInterface } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
-import type { Task } from "../types/index.ts";
+import type { Milestone, Task } from "../types/index.ts";
 import { renderBoardTui } from "../ui/board.ts";
 import { getHelpShortcuts } from "../ui/components/help-popup.ts";
 import { createScreen } from "../ui/tui.ts";
@@ -98,7 +98,13 @@ async function withBoard(
 		/** How many times the Tab handoff ran (only counted with options.trackTabHandoff). */
 		tabHandoffs: () => number;
 	}) => Promise<void> | void,
-	options?: { filters?: BoardFilters; tasks?: Task[]; trackTabHandoff?: boolean },
+	options?: {
+		filters?: BoardFilters;
+		tasks?: Task[];
+		trackTabHandoff?: boolean;
+		milestones?: Milestone[];
+		archived?: Milestone[];
+	},
 ): Promise<void> {
 	const descriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
 	Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
@@ -115,6 +121,9 @@ async function withBoard(
 			screen,
 			core,
 			filters: options?.filters,
+			milestoneMode: !!options?.milestones,
+			milestoneEntities: options?.milestones,
+			archivedMilestones: options?.archived,
 			subscribeUpdates: (updateFn) => {
 				pushUpdate = updateFn;
 			},
@@ -152,6 +161,74 @@ async function withBoard(
 		else Reflect.deleteProperty(process.stdout, "isTTY");
 	}
 }
+
+/** Task ids of the rendered board rows, in render order. */
+const rowIds = (rows: string[]): string[] =>
+	rows.map((row) => row.match(/TASK-\d+/)?.[0]).filter((id): id is string => Boolean(id));
+describe("TUI milestone lanes", () => {
+	it("groups aliases and archived rows without adding selectable headings", async () => {
+		const alpha = await core.fs.createMilestone("Alpha");
+		const beta = await core.fs.createMilestone("Beta");
+		const old = await core.fs.createMilestone("Past");
+		const tasks = ["Beta", "Past", alpha.id].map((milestone, i) => ({
+			...createTask(`TASK-${i + 1}`, "To Do", i),
+			milestone,
+		}));
+		await withBoard(
+			({ rows, screen, update }) => {
+				expect(rowIds(rows())).toEqual(["TASK-2", "TASK-3", "TASK-1"]);
+				expect(rows()[0]).toContain("No milestone");
+				expect(rows()[1]).toContain("Alpha");
+				pressKey(screen, "m");
+				pressKey(screen, "]");
+				pressKey(screen, "escape");
+				expect(rowIds(rows())).toEqual(["TASK-2", "TASK-3", "TASK-1"]);
+				update(tasks.map((t) => ({ ...t, milestone: "unknown" })));
+				expect(rows()[0]).toContain("unknown");
+			},
+			{ milestones: [alpha, beta], archived: [old], tasks },
+		);
+	});
+	it("moves a block into an empty lane, then clears one assignment", async () => {
+		const ms = await core.fs.createMilestone("Alpha");
+		await withBoard(
+			async ({ screen, rows, quit }) => {
+				for (const key of ["m", "S-down", "S-m", "]"]) pressKey(screen, key);
+				expect(rows().filter((x) => x.includes("Alpha"))).toHaveLength(2);
+				pressKey(screen, "enter");
+				await quit();
+			},
+			{ milestones: [ms] },
+		);
+		const tasks = await core.fs.listTasks();
+		expect(tasks.filter((t) => t.milestone === ms.id)).toHaveLength(2);
+		await withBoard(
+			async ({ screen, quit, rows }) => {
+				expect(rowIds(rows())).toEqual(["TASK-3", "TASK-1", "TASK-2"]);
+				for (const key of ["down", "m", "[", "enter"]) pressKey(screen, key);
+				await quit();
+			},
+			{ milestones: [ms], tasks },
+		);
+		expect((await core.fs.loadTask("TASK-1"))?.milestone).toBeFalsy();
+		expect((await core.fs.loadTask("TASK-2"))?.milestone).toBe(ms.id);
+	});
+	it("rejects a lane archived while the move preview is open", async () => {
+		const ms = await core.fs.createMilestone("Alpha");
+		await withBoard(
+			async ({ screen, quit }) => {
+				pressKey(screen, "m");
+				pressKey(screen, "]");
+				await core.fs.archiveMilestone(ms.id);
+				pressKey(screen, "enter");
+				await quit();
+			},
+			{ milestones: [ms] },
+		);
+		expect((await core.fs.loadTask("TASK-1"))?.milestone).toBeFalsy();
+		expect((await core.fs.loadTask("TASK-1"))?.ordinal).toBe(1000);
+	});
+});
 
 describe("TUI board single-task mover", () => {
 	it("enters move mode on M and shows the move-mode footer", async () => {
@@ -238,9 +315,6 @@ describe("TUI board single-task mover", () => {
 });
 
 describe("TUI board multi-select mover", () => {
-	/** Task ids of the rendered board rows, in render order. */
-	const rowIds = (rows: string[]): string[] =>
-		rows.map((row) => row.match(/TASK-\d+/)?.[0]).filter((id): id is string => Boolean(id));
 	/** Task ids of the rows carrying the ► moving-set indicator. */
 	const movingIds = (rows: string[]): string[] => rowIds(rows.filter((row) => row.includes("►")));
 
@@ -311,16 +385,14 @@ describe("TUI board multi-select mover", () => {
 			pressKey(screen, "right");
 			pressKey(screen, "enter");
 
-			await retry(async () => {
-				const moved = await core.filesystem.loadTask("TASK-1");
-				if (moved?.status !== "In Progress") throw new Error("set move not persisted yet");
-			}, 6);
+			// Closing joins the entire confirmed write, including the second file.
+			await quit();
+			expect((await core.filesystem.loadTask("TASK-1"))?.status).toBe("In Progress");
 			const companion = await core.filesystem.loadTask("TASK-2");
 			expect(companion?.status).toBe("In Progress");
 			const first = await core.filesystem.loadTask("TASK-1");
 			expect((first?.ordinal ?? 0) < (companion?.ordinal ?? 0)).toBe(true);
 			expect((await core.filesystem.loadTask("TASK-3"))?.status).toBe("To Do");
-			await quit();
 		});
 	});
 
@@ -547,13 +619,11 @@ describe("TUI board multi-select mover", () => {
 			pressKey(screen, "S-m");
 			pressKey(screen, "escape");
 
-			await retry(async () => {
-				const moved = await core.filesystem.loadTask("TASK-1");
-				if (moved?.status !== "In Progress") throw new Error("set move not persisted yet");
-			}, 6);
+			// Closing joins the entire confirmed write, including the second file.
+			await quit();
+			expect((await core.filesystem.loadTask("TASK-1"))?.status).toBe("In Progress");
 			expect((await core.filesystem.loadTask("TASK-2"))?.status).toBe("In Progress");
 			expect((await core.filesystem.loadTask("TASK-3"))?.status).toBe("To Do");
-			await quit();
 		});
 	});
 

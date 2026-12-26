@@ -1,7 +1,13 @@
-import { createMilestoneLaneResolver, getMilestoneLabel, milestoneKey } from "../../core/milestones";
+import {
+	createMilestoneLaneResolver,
+	getMilestoneLabel,
+	milestoneKey,
+	sortTasksForStatus,
+} from "../../core/milestones.ts";
 import type { Milestone, Task } from "../../types";
-import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status.ts";
-import { parseStoredUtcDate } from "../../utils/utc-timestamp.ts";
+import { createStatusResolver } from "../../utils/terminal-status.ts";
+
+export { sortTasksForStatus };
 
 export type LaneMode = "none" | "milestone";
 
@@ -73,34 +79,6 @@ export function buildLanes(
 			isNoMilestone: false,
 		})),
 	];
-}
-
-export function sortTasksForStatus(tasks: Task[], status: string, statuses: readonly string[]): Task[] {
-	const completed = isTerminalStatus(status, statuses);
-
-	return tasks.slice().sort((a, b) => {
-		// Tasks with ordinal come before tasks without
-		if (a.ordinal !== undefined && b.ordinal === undefined) {
-			return -1;
-		}
-		if (a.ordinal === undefined && b.ordinal !== undefined) {
-			return 1;
-		}
-
-		// Both have ordinals - sort by ordinal value
-		if (a.ordinal !== undefined && b.ordinal !== undefined && a.ordinal !== b.ordinal) {
-			return a.ordinal - b.ordinal;
-		}
-
-		const aDate = completed ? a.updatedDate || a.createdDate : a.createdDate;
-		const bDate = completed ? b.updatedDate || b.createdDate : b.createdDate;
-		const aTime = parseStoredUtcDate(aDate)?.getTime();
-		const bTime = parseStoredUtcDate(bDate)?.getTime();
-		if (aTime !== undefined && bTime !== undefined) {
-			return completed ? bTime - aTime : aTime - bTime;
-		}
-		return completed ? bDate.localeCompare(aDate) : aDate.localeCompare(bDate);
-	});
 }
 
 function normalizeMilestoneValue(value: string | null): string | undefined {

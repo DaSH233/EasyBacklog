@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { createMilestoneLaneResolver, getMilestoneLabel, milestoneKey, sortTasksForStatus } from "./core/milestones.ts";
 import type { Milestone, Task } from "./types/index.ts";
 import { parseStoredUtcDate } from "./utils/utc-timestamp.ts";
 
@@ -191,81 +192,21 @@ export function generateMilestoneGroupedBoard(
 	statuses: string[],
 	milestoneEntities: Milestone[],
 	projectName: string,
+	archived: Milestone[] = [],
 ): string {
 	const timestamp = formatBoardExportTimestamp();
-
-	// Collect canonical milestone identifiers from milestone files and tasks.
-	// Task values can be either IDs or titles, so normalize aliases to one key.
-	const milestoneSeen = new Set<string>();
-	const allMilestones: string[] = [];
-	const aliasToMilestone = new Map<string, string>();
-	const milestoneLabelsByKey = new Map<string, string>();
-	const titleCounts = new Map<string, number>();
-	for (const milestone of milestoneEntities) {
-		const titleKey = milestone.title.trim().toLowerCase();
-		if (!titleKey) continue;
-		titleCounts.set(titleKey, (titleCounts.get(titleKey) ?? 0) + 1);
-	}
-
-	for (const milestone of milestoneEntities) {
-		const normalizedId = milestone.id.trim();
-		const normalizedTitle = milestone.title.trim();
-		const idKey = normalizedId.toLowerCase();
-		if (normalizedId && !milestoneSeen.has(idKey)) {
-			milestoneSeen.add(idKey);
-			allMilestones.push(normalizedId);
-		}
-
-		if (normalizedId) {
-			aliasToMilestone.set(idKey, normalizedId);
-			const idAliasMatch = normalizedId.match(/^m-(\d+)$/i);
-			if (idAliasMatch?.[1]) {
-				const numericAlias = String(Number.parseInt(idAliasMatch[1], 10));
-				aliasToMilestone.set(`m-${numericAlias}`, normalizedId);
-				if (!aliasToMilestone.has(numericAlias)) {
-					aliasToMilestone.set(numericAlias, normalizedId);
-				}
-			}
-		}
-		if (normalizedTitle) {
-			const titleKey = normalizedTitle.toLowerCase();
-			if (titleCounts.get(titleKey) === 1 && !aliasToMilestone.has(titleKey)) {
-				aliasToMilestone.set(titleKey, normalizedId || normalizedTitle);
-			}
-			milestoneLabelsByKey.set(idKey, normalizedTitle);
-			if (titleCounts.get(titleKey) === 1 && !milestoneLabelsByKey.has(titleKey)) {
-				milestoneLabelsByKey.set(titleKey, normalizedTitle);
-			}
-		}
-	}
-
-	const canonicalizeMilestone = (value?: string | null): string => {
-		const normalized = value?.trim();
-		if (!normalized) return "";
-		const direct = aliasToMilestone.get(normalized.toLowerCase());
-		if (direct) {
-			return direct;
-		}
-		const idMatch = normalized.match(/^m-(\d+)$/i);
-		if (idMatch?.[1]) {
-			const numericAlias = String(Number.parseInt(idMatch[1], 10));
-			return aliasToMilestone.get(`m-${numericAlias}`) ?? aliasToMilestone.get(numericAlias) ?? normalized;
-		}
-		if (/^\d+$/.test(normalized)) {
-			const numericAlias = String(Number.parseInt(normalized, 10));
-			return aliasToMilestone.get(`m-${numericAlias}`) ?? aliasToMilestone.get(numericAlias) ?? normalized;
-		}
-		return normalized;
-	};
-
+	const laneFor = createMilestoneLaneResolver(milestoneEntities, archived);
+	const groups = new Map<string, { label: string; tasks: Task[] }>();
+	groups.set("", { label: "No Milestone", tasks: [] });
+	for (const m of milestoneEntities)
+		groups.set(milestoneKey(m.id), { label: getMilestoneLabel(m.id, milestoneEntities), tasks: [] });
 	for (const task of tasks) {
-		const canonicalMilestone = canonicalizeMilestone(task.milestone);
-		if (canonicalMilestone && !milestoneSeen.has(canonicalMilestone.toLowerCase())) {
-			milestoneSeen.add(canonicalMilestone.toLowerCase());
-			allMilestones.push(canonicalMilestone);
-		}
+		const id = laneFor(task.milestone);
+		const key = milestoneKey(id);
+		const group = groups.get(key) ?? { label: id, tasks: [] };
+		group.tasks.push(task);
+		groups.set(key, group);
 	}
-
 	const header = `# Kanban Board by Milestone (powered by EasyBacklog)
 Generated on: ${timestamp}
 Project: ${projectName}
@@ -274,23 +215,9 @@ Project: ${projectName}
 
 	const sections: string[] = [];
 
-	// No milestone section
-	const noMilestoneTasks = tasks.filter((t) => !t.milestone?.trim());
-	if (noMilestoneTasks.length > 0) {
-		sections.push(generateMilestoneSection("No Milestone", noMilestoneTasks, statuses));
+	for (const group of groups.values()) {
+		if (group.tasks.length) sections.push(generateMilestoneSection(group.label, group.tasks, statuses));
 	}
-
-	// Each milestone section
-	for (const milestone of allMilestones) {
-		const milestoneTasks = tasks.filter(
-			(task) => canonicalizeMilestone(task.milestone).toLowerCase() === milestone.toLowerCase(),
-		);
-		if (milestoneTasks.length > 0) {
-			const milestoneLabel = milestoneLabelsByKey.get(milestone.toLowerCase()) ?? milestone;
-			sections.push(generateMilestoneSection(milestoneLabel, milestoneTasks, statuses));
-		}
-	}
-
 	if (sections.length === 0) {
 		return `${header}No tasks found.\n`;
 	}
@@ -308,7 +235,7 @@ function generateMilestoneSection(milestone: string, tasks: Task[], statuses: st
 	}
 
 	const statusLines = orderedStatuses.map((status) => {
-		const statusTasks = groupedTasks.get(status) || [];
+		const statusTasks = sortTasksForStatus(groupedTasks.get(status) ?? [], status, statuses);
 		const taskLines = statusTasks.map((t) => {
 			const id = t.id.toUpperCase();
 			const assignees = t.assignee?.length ? ` [@${t.assignee.join(", @")}]` : "";
