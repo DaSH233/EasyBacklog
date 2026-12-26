@@ -280,6 +280,38 @@ describe("Core.moveTasksToStatus", () => {
 			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBeUndefined();
 		});
 
+		it("appends after every task that stands in the target lane, however it stores its milestone", async () => {
+			const fair = await core.filesystem.createMilestone("Fair");
+			await core.filesystem.archiveMilestone(fair.id);
+			await createTasks([
+				["task-1", "To Do", 1000],
+				["task-2", "To Do", 2000],
+			]);
+			await core.createTask(buildTask("task-3", "In Progress", 5000, { milestone: "Release 1" }), false);
+			await core.createTask(buildTask("task-4", "In Progress", 6000, { milestone: fair.id }), false);
+
+			const drop = { targetStatus: "In Progress", autoCommit: false };
+			await core.moveTasksToStatus({ ...drop, taskIds: ["task-1"], targetMilestone: "m-0" });
+			await core.moveTasksToStatus({ ...drop, taskIds: ["task-2"], targetMilestone: null });
+
+			expect((await core.filesystem.loadTask("task-1"))?.ordinal).toBeGreaterThan(5000);
+			expect((await core.filesystem.loadTask("task-2"))?.ordinal).toBeGreaterThan(6000);
+		});
+
+		it("appends cards from another lane in the same column without renumbering unrelated cards", async () => {
+			await core.createTask(buildTask("task-1", "In Progress", 50), false);
+			await core.createTask(buildTask("task-2", "In Progress", 4000, { milestone: "m-0" }), false);
+			await core.createTask(buildTask("task-3", "In Progress", 60), false);
+			await core.moveTasksToStatus({
+				taskIds: ["task-1"],
+				targetStatus: "In Progress",
+				targetMilestone: "m-0",
+				autoCommit: false,
+			});
+			expect((await core.filesystem.loadTask("task-1"))?.ordinal).toBeGreaterThan(4000);
+			expect((await core.filesystem.loadTask("task-3"))?.ordinal).toBe(60);
+		});
+
 		it("scopes append ordering to the target lane instead of the whole status", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
 			await core.createTask(buildTask("task-3", "In Progress", 1000, { milestone: "m-0" }), false);

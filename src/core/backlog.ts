@@ -118,6 +118,7 @@ import {
 	type DuplicateRepairResult,
 	previewDuplicateTaskIdRepair,
 } from "./duplicate-task-repair.ts";
+import { createMilestoneLaneResolver, milestoneKey } from "./milestones.ts";
 import { migrateDraftPrefixes, needsDraftPrefixMigration } from "./prefix-migration.ts";
 import {
 	calculateBlockOrdinals,
@@ -3575,12 +3576,14 @@ export class Core {
 		// same milestone semantics as a single-task reorder: the field is only touched when the caller
 		// names a lane, and the board's no-milestone lane clears it.
 		const hasTargetMilestone = params.targetMilestone !== undefined;
-		const normalizedTargetMilestone = await this.resolveMilestone(
-			params.targetMilestone,
-			tasksToMove.every((task) => task.milestone === params.targetMilestone)
-				? (params.targetMilestone ?? undefined)
-				: undefined,
-		);
+		const [active, archived] = hasTargetMilestone
+			? await Promise.all([this.fs.listMilestones(), this.fs.listArchivedMilestones()])
+			: [[], []];
+		const target = params.targetMilestone?.trim();
+		const normalizedTargetMilestone =
+			target && !tasksToMove.every((task) => task.milestone === target)
+				? resolveMilestoneInputForStorage(target, [...active, ...archived])
+				: target || undefined;
 
 		const movedIds = new Set(tasksToMove.map((task) => task.id));
 		const applyMove = (task: Task): Task => ({
@@ -3680,10 +3683,17 @@ export class Core {
 				);
 			});
 		} else {
-			// A task already in the target column is not moving, so it keeps its place and ordinal;
-			// only a named lane still applies to it. Everything else appends after the column as
-			// rendered.
-			const stayingIds = new Set(tasksToMove.filter((task) => task.status === targetStatus).map((task) => task.id));
+			// A move within an empty column/lane need not renumber the existing ordinal.
+			const laneFor = createMilestoneLaneResolver(active, archived);
+			const targetLane = milestoneKey(laneFor(normalizedTargetMilestone));
+			const inTargetLane = (task: Task) => !hasTargetMilestone || milestoneKey(laneFor(task.milestone)) === targetLane;
+			const targetColumn = store.getTasks({ status: targetStatus });
+			const emptyLane = hasTargetMilestone && !targetColumn.some(inTargetLane);
+			const stayingIds = new Set(
+				tasksToMove
+					.filter((task) => task.status === targetStatus && (emptyLane || inTargetLane(task)))
+					.map((task) => task.id),
+			);
 			const arriving = tasksToMove.filter((task) => !stayingIds.has(task.id));
 
 			if (arriving.length === 0) {
@@ -3702,11 +3712,8 @@ export class Core {
 				// scope regardless, because a named lane still has to be applied to them.
 				const sanitizeOrdinal = (task: Task): Task =>
 					task.ordinal === undefined || Number.isFinite(task.ordinal) ? task : { ...task, ordinal: undefined };
-				const inTargetLane = (task: Task): boolean =>
-					!hasTargetMilestone || (task.milestone?.trim() || "") === (normalizedTargetMilestone ?? "");
 				const columnTasks = sortByOrdinal(
-					store
-						.getTasks({ status: targetStatus })
+					targetColumn
 						.filter((task) => (stayingIds.has(task.id) ? true : !movedIds.has(task.id) && inTargetLane(task)))
 						.map(sanitizeOrdinal),
 				);

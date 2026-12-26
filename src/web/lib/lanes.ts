@@ -1,9 +1,4 @@
-import {
-	buildMilestoneAliasMap,
-	canonicalizeMilestoneValue as canonicalizeMilestone,
-	getMilestoneLabel,
-	milestoneKey,
-} from "../../core/milestones";
+import { createMilestoneLaneResolver, getMilestoneLabel, milestoneKey } from "../../core/milestones";
 import type { Milestone, Task } from "../../types";
 import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status.ts";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp.ts";
@@ -42,15 +37,17 @@ export function buildLanes(
 		];
 	}
 
-	const archivedKeys = new Set((options?.archivedMilestoneIds ?? []).map((id) => milestoneKey(id)));
-	const aliasMap = buildMilestoneAliasMap(milestoneEntities, options?.archivedMilestones ?? []);
+	const laneFor = createMilestoneLaneResolver(
+		milestoneEntities,
+		options?.archivedMilestones ?? [],
+		options?.archivedMilestoneIds,
+	);
 	const milestonesByKey = new Map<string, string>();
 	const addMilestone = (value: string) => {
-		const normalized = canonicalizeMilestone(value, aliasMap);
+		const normalized = laneFor(value);
 		if (!normalized) return;
 		const key = milestoneKey(normalized);
 		if (!key) return;
-		if (archivedKeys.has(key)) return;
 		if (milestonesByKey.has(key)) return;
 		milestonesByKey.set(key, normalized);
 	};
@@ -211,12 +208,14 @@ export function groupTasksByLaneAndStatus(
 	options?: { archivedMilestoneIds?: string[]; milestoneEntities?: Milestone[]; archivedMilestones?: Milestone[] },
 ): Map<string, Map<string, Task[]>> {
 	const result = new Map<string, Map<string, Task[]>>();
-	const archivedKeys = new Set((options?.archivedMilestoneIds ?? []).map((id) => milestoneKey(id)));
-	const aliasMap = buildMilestoneAliasMap(options?.milestoneEntities ?? [], options?.archivedMilestones ?? []);
+	const laneFor = createMilestoneLaneResolver(
+		options?.milestoneEntities ?? [],
+		options?.archivedMilestones ?? [],
+		options?.archivedMilestoneIds,
+	);
 	const normalizedTasks = tasks.map((task) => {
-		const canonicalMilestone = canonicalizeMilestone(task.milestone, aliasMap);
-		const key = milestoneKey(canonicalMilestone);
-		if (!key || (archivedKeys.size > 0 && archivedKeys.has(key))) {
+		const canonicalMilestone = laneFor(task.milestone);
+		if (!canonicalMilestone) {
 			if (task.milestone === undefined) {
 				return task;
 			}

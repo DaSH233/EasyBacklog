@@ -156,6 +156,20 @@ export function buildMilestoneAliasMap(
 	return aliasMap;
 }
 
+/** The board displays archived milestones in the unassigned lane, even for legacy title references. */
+export function createMilestoneLaneResolver(
+	active: Milestone[],
+	archived: Milestone[],
+	archivedKeys = collectArchivedMilestoneKeys(archived, active),
+) {
+	const aliases = buildMilestoneAliasMap(active, archived);
+	const hidden = new Set(archivedKeys.map(milestoneKey));
+	return (value?: string | null) => {
+		const canonical = canonicalizeMilestoneValue(value, aliases);
+		return hidden.has(milestoneKey(canonical)) ? "" : canonical;
+	};
+}
+
 export function canonicalizeMilestoneValue(value: string | null | undefined, aliasMap?: Map<string, string>): string {
 	const normalized = normalizeMilestoneName(value ?? "");
 	if (!normalized) return "";
