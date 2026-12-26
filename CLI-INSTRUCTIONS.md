@@ -480,4 +480,4 @@ backlog completion install --shell pwsh
 
 Full documentation: See [completions/README.md](completions/README.md) for detailed installation instructions, troubleshooting, and examples.
 
-Create a document with its body in one step: `backlog doc create "Guide" --content "Initial markdown"`. Omitting `--content` creates an empty document or, for `--type decision`, a decision template. Pass real newlines for multiline Markdown.
+Create a document with its body in one step: `backlog doc create "Guide" --content "Initial markdown"`. Omit `--content` to use the selected type's English Markdown template. The default type is `other`. Pass `--content ""` for a blank document and real newlines for multiline Markdown. Changing the type with `doc update` preserves the body unless you supply new content.

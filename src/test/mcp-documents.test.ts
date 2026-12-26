@@ -89,6 +89,18 @@ describe("MCP document tools", () => {
 		expect(listText).toContain("tags: engineering");
 	});
 
+	it("creates a README template unless the caller supplies a body", async () => {
+		const create = (content?: string) =>
+			mcpServer.testInterface.callTool({
+				params: {
+					name: "document_create",
+					arguments: { title: "Setup", type: "readme", ...(content !== undefined && { content }) },
+				},
+			});
+		expect(getText((await create()).content)).toContain("## Quick start");
+		expect(getText((await create("")).content)).toContain("(empty document)");
+	});
+
 	it("supports a decision template and status-only updates through document tools", async () => {
 		const created = await mcpServer.testInterface.callTool({
 			params: { name: "document_create", arguments: { title: "Storage", type: "decision" } },

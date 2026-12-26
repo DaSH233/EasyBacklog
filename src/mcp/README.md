@@ -18,7 +18,9 @@ workflow instructions remain the canonical product surface.
 - [tools/workflow/](tools/workflow/) and [resources/](resources/) expose workflow guidance.
 - [../guidelines/mcp/](../guidelines/mcp/) contains the bundled MCP workflow text.
 
-For shared architectural choices use `document_create` with `type: "decision"` and omit `content` for the template. Use `document_update` with the document ID and `decisionStatus` to set `proposed` (default), `accepted`, `rejected`, or `superseded` without changing the body. See [Migrating legacy decision records](../../CLI-INSTRUCTIONS.md#migrating-legacy-decision-records) for records from the retired standalone module.
+Omit `content` in `document_create` to start from the selected type's Markdown template. The default type is `other`. Pass `content: ""` for a blank body. Omitting `content` in `document_update` preserves the existing body.
+
+For shared architectural choices use `document_create` with `type: "decision"`. Use `document_update` with the document ID and `decisionStatus` to set `proposed` (default), `accepted`, `rejected`, or `superseded` without changing the body. See [Migrating legacy decision records](../../CLI-INSTRUCTIONS.md#migrating-legacy-decision-records) for records from the retired standalone module.
 
 Document tool `path` inputs are subdirectories under the configured docs directory, for example `guides/setup`.
 Created and updated document responses include the persisted docs-relative file path. Absolute paths and traversal

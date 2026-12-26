@@ -40,10 +40,22 @@ describe("CLI Integration", () => {
 			expect(cliDoc?.type).toBe(sharedDoc.type);
 			const viewed = await $`bun ${CLI_PATH} doc view doc-1 --plain`.cwd(TEST_DIR).text();
 			expect(viewed).toContain(content);
-			await $`bun ${CLI_PATH} doc create Empty`.cwd(TEST_DIR).quiet();
+			await $`bun ${CLI_PATH} doc create Empty --content ${""}`.cwd(TEST_DIR).quiet();
 			expect((await core.getDocument("doc-3"))?.rawContent).toBe("");
 			const help = await $`bun ${CLI_PATH} doc create --help`.cwd(TEST_DIR).text();
 			expect(help).toContain("content: Markdown");
+		});
+
+		it("uses the general template by default and the requested template for a guide", async () => {
+			const core = new Core(TEST_DIR);
+			await $`bun ${CLI_PATH} doc create Notes`.cwd(TEST_DIR).quiet();
+			expect((await core.getDocument("doc-1"))?.rawContent).toBe("## Summary\n\n## Details\n\n## Further reading");
+			await $`bun ${CLI_PATH} doc create Setup --type guide`.cwd(TEST_DIR).quiet();
+			const guide = await core.getDocument("doc-2");
+			expect(guide?.rawContent).toContain("## Prerequisites");
+			expect(guide?.rawContent).toContain("## Troubleshooting");
+			await $`bun ${CLI_PATH} doc update doc-2 --type readme`.cwd(TEST_DIR).quiet();
+			expect((await core.getDocument("doc-2"))?.rawContent).toBe(guide?.rawContent);
 		});
 
 		it("creates a templated decision and changes its status without replacing its body", async () => {

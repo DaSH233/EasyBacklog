@@ -38,9 +38,10 @@ import {
 	type TaskUpdateInput,
 } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
-import { decisionTemplate, documentDecisionStatus } from "../utils/document-decision.ts";
+import { documentDecisionStatus } from "../utils/document-decision.ts";
 import { documentIdKey, documentNotFoundMessage, findDocumentById, normalizeDocumentId } from "../utils/document-id.ts";
 import { getDocumentSubPathFromRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
+import { documentTemplate } from "../utils/document-template.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import {
 	type ContentIdentityReport,
@@ -4362,7 +4363,7 @@ export class Core {
 				type,
 				decisionStatus,
 				createdDate: formatUtcTimestamp(),
-				rawContent: input.content ?? (type === "decision" ? decisionTemplate() : ""),
+				rawContent: input.content ?? documentTemplate(type),
 				...(tags && tags.length > 0 && { tags }),
 			};
 

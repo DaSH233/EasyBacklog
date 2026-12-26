@@ -7,6 +7,7 @@ import { Tooltip } from 'react-tooltip';
 import {
 	type Document,
 	type DocumentSearchResult,
+	type DocumentType,
 	type SearchResult,
 	type SearchResultType,
 	type TaskSearchResult,
@@ -16,7 +17,7 @@ import { createUrlPath, sanitizeUrlTitle } from '../utils/urlHelpers';
 import { getWebVersion } from '../utils/version';
 import { apiClient } from '../lib/api';
 import { parseSearchCommandQuery } from '../utils/search-command-query';
-import { buildDocsTree, type DocsTreeNode } from '../lib/docs-tree';
+import { groupDocuments, type DocsTreeNode } from '../lib/docs-tree';
 import { DecisionStatusBadge } from './DecisionStatusBadge';
 
 // Utility functions for ID transformations
@@ -169,10 +170,18 @@ const Icons = {
 	),
 };
 
-// Shared render path for sidebar document links (search results, folder tree, and flat list).
+const documentIcons = {
+	readme: Icons.DocumentInfo,
+	guide: Icons.DocumentBook,
+	specification: Icons.DocumentCode,
+	decision: Icons.DocumentChart,
+	other: Icons.DocumentPage,
+} satisfies Record<DocumentType, () => React.JSX.Element>;
+
 const DocLink = ({ doc, depth = 0 }: { doc: Document; depth?: number }) => (
 	<NavLink
 		to={`/documentation/${stripIdPrefix(doc.id)}/${sanitizeUrlTitle(doc.title)}`}
+		title={doc.title}
 		className={({ isActive }) =>
 			`flex items-center space-x-3 px-3 py-2 text-sm rounded-lg transition-colors duration-200 ${
 				isActive
@@ -180,37 +189,41 @@ const DocLink = ({ doc, depth = 0 }: { doc: Document; depth?: number }) => (
 					: 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-100'
 			}`
 		}
-		style={depth > 0 ? { paddingLeft: `${12 + depth * 12}px` } : undefined}
+		style={{ paddingLeft: `${12 + Math.min(depth, 6) * 12}px` }}
 	>
-		<span className="text-gray-400 dark:text-gray-500"><Icons.DocumentPage /></span>
+		<span className="shrink-0 text-gray-400 dark:text-gray-500"><Icons.DocumentPage /></span>
 		<span className="truncate">{doc.title}</span>
 		{doc.decisionStatus && <DecisionStatusBadge status={doc.decisionStatus} />}
 	</NavLink>
 );
 
 interface FolderNodeProps {
-	node: DocsTreeNode;
+	node: DocsTreeNode & { count?: number };
+	category: DocumentType;
 	depth: number;
 	folderExpanded: Record<string, boolean>;
 	onToggleFolder: (path: string) => void;
 }
 
-const FolderNode = memo(function FolderNode({ node, depth, folderExpanded, onToggleFolder }: FolderNodeProps) {
-	const isExpanded = folderExpanded[node.path] ?? true;
+const FolderNode = memo(function FolderNode({ node, category, depth, folderExpanded, onToggleFolder }: FolderNodeProps) {
+	const key = `${category}:${node.path}`;
+	const isExpanded = folderExpanded[key] ?? true;
+	const Icon = depth === 0 ? documentIcons[category] : Icons.Folder;
 
 	return (
 		<div>
 			<button
-				onClick={() => onToggleFolder(node.path)}
-				aria-label={`${node.name} folder`}
+				type="button"
+				onClick={() => onToggleFolder(key)}
 				aria-expanded={isExpanded}
 				title={node.name}
 				className="flex items-center px-3 py-2 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors duration-200 w-full"
-				style={{ paddingLeft: `${12 + depth * 12}px` }}
+				style={{ paddingLeft: `${12 + Math.min(depth, 6) * 12}px` }}
 			>
 				<span className="shrink-0">{isExpanded ? <Icons.ChevronDown /> : <Icons.ChevronRight />}</span>
-				<span className="text-gray-500 dark:text-gray-400 ml-1 shrink-0"><Icons.Folder /></span>
+				<span className="text-gray-500 dark:text-gray-400 ml-1 shrink-0"><Icon /></span>
 				<span className="ml-2 font-medium truncate">{node.name}</span>
+				{node.count !== undefined && <span className="ml-auto pl-2 text-xs tabular-nums text-gray-500 dark:text-gray-400">{node.count}</span>}
 			</button>
 			{isExpanded && (
 				<div>
@@ -218,6 +231,7 @@ const FolderNode = memo(function FolderNode({ node, depth, folderExpanded, onTog
 						<FolderNode
 							key={child.path}
 							node={child}
+							category={category}
 							depth={depth + 1}
 							folderExpanded={folderExpanded}
 							onToggleFolder={onToggleFolder}
@@ -267,14 +281,9 @@ const SideNavigation = memo(function SideNavigation({
 		focusSearchOnExpandRef.current = true;
 		setIsCollapsed(false);
 	}, []);
-	const [isDocsCollapsed, setIsDocsCollapsed] = useState(() => {
-		const saved = localStorage.getItem('docsCollapsed');
-		if (saved !== null) {
-			return JSON.parse(saved);
-		}
-		// Auto-collapse if more than 6 documents
-		return docs.length > 6;
-	});
+	const [isDocsCollapsed, setIsDocsCollapsed] = useState(() => localStorage.getItem('docsCollapsed') === 'true');
+	const [docQuery, setDocQuery] = useState('');
+	const [searchExpanded, setSearchExpanded] = useState<Record<string, boolean>>({});
 	const [folderExpanded, setFolderExpanded] = useState<Record<string, boolean>>(() => {
 		const saved = localStorage.getItem('docsFolderExpanded');
 		return saved ? JSON.parse(saved) : {};
@@ -328,14 +337,6 @@ const SideNavigation = memo(function SideNavigation({
 		localStorage.setItem('docsFolderExpanded', JSON.stringify(folderExpanded));
 	}, [folderExpanded]);
 
-	// Auto-collapse when data loads/changes if no saved preference exists
-	useEffect(() => {
-		const savedDocsCollapsed = localStorage.getItem('docsCollapsed');
-		if (savedDocsCollapsed === null && docs.length > 6) {
-			setIsDocsCollapsed(true);
-		}
-	}, [docs.length]);
-
 	// Add keyboard shortcut for search
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
@@ -360,8 +361,6 @@ const SideNavigation = memo(function SideNavigation({
 			searchInputRef.focus();
 		}
 	}, [isCollapsed, searchInputRef]);
-
-	location.pathname.startsWith('/documentation');
 
 	// Perform unified search via centralized API (debounced)
 	useEffect(() => {
@@ -424,14 +423,13 @@ const SideNavigation = memo(function SideNavigation({
 		return sorted.slice(0, 5);
 	}, [searchQuery, searchResults]);
 
-	// Always show full lists in their sections, search results are separate
-	const filteredDocs = docs;
-
-	const { tree, ungroupedDocs } = useMemo(() => buildDocsTree(filteredDocs), [filteredDocs]);
-
+	const docGroups = useMemo(() => groupDocuments(docs, docQuery, t), [docs, docQuery, t]);
+	const filteringDocs = Boolean(docQuery.trim());
+	// Open matches without overwriting the user's saved folder and category choices.
 	const toggleFolder = useCallback((path: string) => {
-		setFolderExpanded(prev => ({ ...prev, [path]: !(prev[path] ?? true) }));
-	}, []);
+		const setExpanded = filteringDocs ? setSearchExpanded : setFolderExpanded;
+		setExpanded(prev => ({ ...prev, [path]: !(prev[path] ?? true) }));
+	}, [filteringDocs]);
 
 	const toggleCollapse = useCallback(() => {
 		if (isCollapsed) {
@@ -714,6 +712,7 @@ const SideNavigation = memo(function SideNavigation({
 									<div className="flex items-center space-x-3">
 										<button
 											onClick={() => setIsDocsCollapsed(!isDocsCollapsed)}
+											aria-expanded={!isDocsCollapsed}
 											className="p-1 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors duration-200"
 											title={isDocsCollapsed ? t("Expand documents") : t("Collapse documents")}
 										>
@@ -742,26 +741,39 @@ const SideNavigation = memo(function SideNavigation({
 										<LoadingPhase className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400" />
 									) : error ? (
 										<p className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">{t("Documents unavailable")}</p>
-									) : filteredDocs.length === 0 ? (
+									) : docs.length === 0 ? (
 										<p className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">{t("No documents")}</p>
-									) : searchQuery.trim() ? (
-										// Search results stay flat, bypassing folder grouping
-										filteredDocs.map(doc => (
-											<DocLink key={doc.id} doc={doc} />
-										))
 									) : (
 										<>
-											{tree.map(node => (
+											<div className="relative mb-2">
+												<span className="absolute inset-y-0 left-2 flex items-center pointer-events-none text-gray-400"><Icons.Search /></span>
+												<input
+													type="search"
+													aria-label={t("Search documents")}
+													placeholder={t("Search documents")}
+													value={docQuery}
+													onChange={e => {
+														setDocQuery(e.target.value);
+														setSearchExpanded({});
+													}}
+													onKeyDown={e => {
+														if (e.key === 'Escape') setDocQuery('');
+													}}
+													className="w-full rounded-lg border border-gray-300 bg-white py-1.5 pl-9 pr-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+												/>
+											</div>
+											{docGroups.length === 0 && (
+												<p role="status" className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">{t("No matching documents")}</p>
+											)}
+											{docGroups.map(node => (
 												<FolderNode
-													key={node.path}
+													key={node.type}
+													category={node.type}
 													node={node}
 													depth={0}
-													folderExpanded={folderExpanded}
+													folderExpanded={filteringDocs ? searchExpanded : folderExpanded}
 													onToggleFolder={toggleFolder}
 												/>
-											))}
-											{ungroupedDocs.map(doc => (
-												<DocLink key={doc.id} doc={doc} />
 											))}
 										</>
 									)}

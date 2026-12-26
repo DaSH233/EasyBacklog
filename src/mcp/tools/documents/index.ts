@@ -50,7 +50,7 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 		{
 			name: "document_create",
 			description:
-				"Create a document with an optional path. For type decision, omit content for the template. decisionStatus defaults to proposed.",
+				"Create a document with an optional path. Omit content for the selected type's template or pass an empty string for a blank body. Decisions default to proposed.",
 			inputSchema: documentCreateSchema,
 			annotations: { title: "Create Document", destructiveHint: false },
 		},

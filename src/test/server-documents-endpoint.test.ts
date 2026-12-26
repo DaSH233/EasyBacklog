@@ -91,6 +91,18 @@ describe("BacklogServer document endpoints", () => {
 		expect(updated.path).toBe("runbooks/doc-1 - Install-Guide.md");
 	});
 
+	it("uses the specification template only when content is omitted at creation", async () => {
+		const create = (content?: string) =>
+			fetchJson<Document>("/api/docs", {
+				method: "POST",
+				body: JSON.stringify({ title: "Protocol", type: "specification", content }),
+			});
+		const spec = await create();
+		expect(spec.rawContent).toContain("## Acceptance criteria");
+		expect((await fetchJson<Document>(`/api/docs/${spec.id}`)).rawContent).toBe(spec.rawContent);
+		expect((await create("")).rawContent).toBe("");
+	});
+
 	it("keeps a decision's body and metadata through status changes and type conversion", async () => {
 		const body = "## 背景\n\n保留原文";
 		const created = await fetchJson<Document>("/api/docs", {

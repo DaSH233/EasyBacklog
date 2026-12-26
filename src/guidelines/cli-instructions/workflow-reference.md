@@ -100,8 +100,8 @@ Use CLI commands for Backlog changes:
 - Search: `backlog search "query" --limit 10 --plain`
 - List with task filters: `backlog task list --status "<active status>" --assignee @your-name --labels backend --search "auth" --limit 20 --plain`
 - Update: `backlog task edit {{TASK_ID:123}} ...`
-- Create docs: `backlog doc create "Title" --content "Initial markdown"` (multiline bodies use real newlines)
-- Create a decision: `backlog doc create "Title" --type decision`. Omitting content inserts a template for decisions and leaves other documents empty. Use `backlog doc update doc-1 --status accepted` to change just the status. Decisions support `proposed` (default), `accepted`, `rejected`, and `superseded`.
+- Create docs: `backlog doc create "Title" --content "Initial markdown"` (multiline bodies use real newlines). Omit `--content` for the selected type's template, or pass `--content ""` for an empty body. The default type is `other`.
+- Create a decision: `backlog doc create "Title" --type decision`. Use `backlog doc update doc-1 --status accepted` to change just the status. Decisions support `proposed` (default), `accepted`, `rejected`, and `superseded`.
 - Update docs: `backlog doc update doc-1 --content "Markdown"`
 - Archive docs: `backlog doc archive doc-1` moves the file to `backlog/archive/docs/`. The ID stays reserved. The document stays viewable with `backlog doc view` and is read-only. Tasks and drafts whose documentation names the file are printed, not changed.
 - Restore docs: `backlog doc restore doc-1` moves an archived document back to `backlog/docs/` with the same ID.

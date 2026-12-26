@@ -1,4 +1,52 @@
-import type { Document } from "../../types";
+import { DOCUMENT_TYPE_VALUES, type Document, type DocumentType } from "../../types";
+
+export const documentTypeLabels = {
+	readme: "README",
+	guide: "Guide",
+	specification: "Specification",
+	decision: "Decision record",
+	other: "General document",
+} satisfies Record<DocumentType, string>;
+
+export function groupDocuments(docs: Document[], query: string, translate: (label: string) => string) {
+	const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	const groups = new Map<DocumentType, Document[]>();
+	for (const doc of docs) {
+		const type = DOCUMENT_TYPE_VALUES.includes(doc.type) ? doc.type : "other";
+		if (terms.length) {
+			const fields = [
+				doc.id,
+				doc.title,
+				doc.path,
+				doc.type,
+				translate(documentTypeLabels[type]),
+				...(doc.tags ?? []),
+				doc.rawContent,
+			];
+			const text = fields.join("\n").toLowerCase();
+			if (!terms.every((term) => text.includes(term))) continue;
+		}
+		const group = groups.get(type);
+		if (group) group.push(doc);
+		else groups.set(type, [doc]);
+	}
+
+	return DOCUMENT_TYPE_VALUES.flatMap((type) => {
+		const matches = groups.get(type);
+		if (!matches) return [];
+		const { tree, ungroupedDocs } = buildDocsTree(matches);
+		return [
+			{
+				type,
+				count: matches.length,
+				name: translate(documentTypeLabels[type]),
+				path: "",
+				children: tree,
+				docs: ungroupedDocs,
+			},
+		];
+	});
+}
 
 /**
  * Represents a folder node in the docs tree structure.
@@ -66,7 +114,7 @@ export function buildDocsTree(docs: Document[]): DocsTreeResult {
 
 	for (const doc of docs) {
 		// Everything before the last path segment (the filename) is the folder path.
-		const folderPath = doc.path?.split("/").slice(0, -1).join("/") ?? "";
+		const folderPath = doc.path?.split(/[\\/]/).slice(0, -1).join("/") ?? "";
 		if (folderPath === "") {
 			ungroupedDocs.push(doc);
 		} else {

@@ -780,7 +780,7 @@ backlog doc delete doc-1
 #### Key Rules
 
 - Document paths are relative to `backlog/docs/`; absolute paths and `..` traversal are rejected.
-- Supported document types are `readme`, `guide`, `specification`, `other`, and `decision`.
+- Supported document types are `readme`, `guide`, `specification`, `other`, and `decision`. On creation, omitting content uses the selected type's template (default type `other`). Pass an empty string for a blank body. Updates preserve omitted content.
 - Create shared decisions with `backlog doc create "Title" --type decision`. Omit content for the template. Use `backlog doc update doc-1 --status accepted` to change only the status. The choices are `proposed` (default), `accepted`, `rejected`, and `superseded`. MCP document tools use `decisionStatus`. Changing to a different type clears this status.
 - Document IDs are global across the entire docs tree, including nested subfolders.
 - Archiving moves a document's file unchanged to the same relative path under `backlog/archive/docs/`. The ID stays reserved, so no new document receives it. An archived document leaves lists and search, stays viewable (`backlog doc view`, `document_view`), and is read-only: an update fails until it is restored.

@@ -4822,7 +4822,11 @@ addHelpSchema(docCmd.command("create <title>"), {
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
 		decisionStatusHelp,
 		{ name: "plain", type: "Boolean", description: "Use plain text output" },
-		{ name: "content", type: "Markdown", description: "Initial body. For type decision, omit to use the template" },
+		{
+			name: "content",
+			type: "Markdown",
+			description: "Omit for the type's template. Pass an empty string for a blank document",
+		},
 	],
 	writes: "Creates a document markdown file under the configured docs directory",
 	output: "Created document ID and path",
@@ -4831,7 +4835,7 @@ addHelpSchema(docCmd.command("create <title>"), {
 		'backlog doc create "Storage choice" --type decision',
 	],
 })
-	.option("--content <content>", "initial document markdown content")
+	.option("--content <content>", "initial Markdown body (defaults to the selected type's template)")
 	.option("-p, --path <path>")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
 	.option("--status <status>", decisionStatusHelp.description)

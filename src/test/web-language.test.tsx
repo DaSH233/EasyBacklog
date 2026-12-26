@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { BacklogConfig, Task } from "../types";
+import DocumentationDetail from "../web/components/DocumentationDetail";
 import Settings from "../web/components/Settings";
 import SideNavigation from "../web/components/SideNavigation";
 import TaskCard from "../web/components/TaskCard";
@@ -186,6 +187,80 @@ describe("Web language preference", () => {
 		await selectLanguage("en");
 		expect(container.textContent).toContain("Kanban Board");
 		expect(projectName.value).toBe("未保存的项目 Settings");
+	});
+
+	it("searches within localized document groups without changing saved collapse choices", async () => {
+		const container = setup("zh-CN");
+		const docs = [
+			{ id: "doc-1", title: "API", type: "guide", createdDate: "", rawContent: "接口说明", path: "team/api.md" },
+			{ id: "doc-2", title: "Storage", type: "decision", decisionStatus: "accepted", createdDate: "", rawContent: "缓存", path: "team/storage.md" },
+		] satisfies import("../types").Document[];
+		mocks.push(spyOn(apiClient, "fetchNavigationCounts").mockResolvedValue({ drafts: 0, milestones: 0, archived: 0 }));
+		await render(
+			<MemoryRouter>
+				<SideNavigation taskCount={0} docs={docs} isLoading={false} onRefreshData={async () => {}} />
+			</MemoryRouter>,
+		);
+		const search = container.querySelector<HTMLInputElement>('input[aria-label="搜索文档"]')!;
+		const toggle = (title: string) => container.querySelector<HTMLButtonElement>(`button[title="${title}"]`)!.click();
+		await act(async () => toggle("team"));
+		expect(container.textContent).not.toContain("API");
+		expect(container.textContent).toContain("已接受");
+		await act(async () => toggle("指南"));
+		const saved = localStorage.getItem("docsFolderExpanded");
+		await act(async () => setNativeInputValue(search, "接口"));
+		expect(container.querySelector('a[title="API"]')?.getAttribute("href")).toContain("/documentation/1/");
+		expect(container.textContent).not.toContain("Storage");
+		await act(async () => toggle("team"));
+		expect(container.textContent).not.toContain("API");
+		await act(async () => setNativeInputValue(search, "不存在"));
+		expect(container.textContent).toContain("没有匹配的文档");
+		await act(async () => search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		expect(search.value).toBe("");
+		expect(container.textContent).toContain("Storage");
+		expect(container.querySelector('button[title="指南"]')?.getAttribute("aria-expanded")).toBe("false");
+		expect(localStorage.getItem("docsFolderExpanded")).toBe(saved);
+	});
+
+	it("switches untouched document templates with type and language and keeps edits", async () => {
+		const container = setup("zh-CN");
+		await render(
+			<ThemeProvider>
+				<Switcher />
+				<MemoryRouter initialEntries={["/documentation/new"]}>
+					<Routes>
+						<Route path="/documentation/:id" element={<DocumentationDetail docs={[]} onRefreshData={async () => {}} />} />
+					</Routes>
+				</MemoryRouter>
+			</ThemeProvider>,
+		);
+		const editor = container.querySelector("textarea")!;
+		const type = container.querySelector<HTMLSelectElement>('select[aria-label="文档类型"]')!;
+		const choose = async (value: string) => {
+			await act(async () => {
+				type.value = value;
+				type.dispatchEvent(new window.Event("change", { bubbles: true }));
+			});
+		};
+		expect(editor.value).toContain("## 摘要");
+		await choose("guide");
+		expect(editor.value).toContain("## 操作步骤");
+		await choose("readme");
+		expect(editor.value).toContain("## 快速开始");
+		await choose("specification");
+		expect(editor.value).toContain("## 验收标准");
+		await choose("decision");
+		expect(editor.value).toContain("## 决策理由");
+		await selectLanguage("en");
+		expect(editor.value).toContain("## Rationale");
+		await act(async () => setNativeInputValue(editor, "My notes"));
+		await choose("guide");
+		await selectLanguage("zh-CN");
+		expect(editor.value).toBe("My notes");
+		await act(async () => setNativeInputValue(editor, ""));
+		expect(editor.value).toBe("");
+		await choose("other");
+		expect(editor.value).toContain("## 摘要");
 	});
 
 	it("translates task chrome and native confirmations while preserving task values", async () => {

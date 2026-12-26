@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Document } from "../../types";
-import { buildDocsTree } from "./docs-tree";
+import { buildDocsTree, groupDocuments } from "./docs-tree";
 
 const makeDoc = (overrides: Partial<Document>): Document => ({
 	id: "doc-1",
@@ -9,6 +9,38 @@ const makeDoc = (overrides: Partial<Document>): Document => ({
 	createdDate: "2024-01-01",
 	rawContent: "",
 	...overrides,
+});
+
+describe("groupDocuments", () => {
+	const translate = (label: string) => (label === "Guide" ? "指南" : label);
+	const docs = [
+		makeDoc({ id: "doc-4", type: "decision", title: "Storage", path: "team/cache.md", decisionStatus: "accepted" }),
+		makeDoc({ id: "doc-2", type: "guide", title: "Setup", path: "team\\api.md", tags: ["Auth"], rawContent: "令牌" }),
+		makeDoc({ id: "doc-1", type: "guide", title: "Overview" }),
+		makeDoc({ id: "doc-3", type: "legacy" as Document["type"], title: "Old notes" }),
+	];
+
+	it("groups by type in editor order, retaining unknown types and independent folders", () => {
+		const groups = groupDocuments(docs, "", translate);
+		expect(groups.map(({ name, count }) => [name, count])).toEqual([
+			["指南", 2],
+			["General document", 1],
+			["Decision record", 1],
+		]);
+		expect(groups[0]?.docs[0]?.title).toBe("Overview");
+		expect(groups[0]?.children[0]?.docs.map((doc) => doc.id)).toEqual(["doc-2"]);
+		expect(groups[2]?.children[0]?.docs.map((doc) => doc.id)).toEqual(["doc-4"]);
+	});
+
+	it("matches all terms across fields, preserving only the matching branches", () => {
+		const result = groupDocuments(docs, "  指南 DOC-2  setup 令牌 auth team ", translate);
+		expect(result).toHaveLength(1);
+		expect(result[0]?.count).toBe(1);
+		expect(result[0]?.docs).toEqual([]);
+		expect(result[0]?.children[0]?.name).toBe("team");
+		expect(groupDocuments(docs, "auth storage", translate)).toEqual([]);
+		expect(groupDocuments(docs, "   ", translate)).toEqual(groupDocuments(docs, "", translate));
+	});
 });
 
 describe("buildDocsTree", () => {

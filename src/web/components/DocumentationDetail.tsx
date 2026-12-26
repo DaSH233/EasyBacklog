@@ -7,7 +7,8 @@ import {apiClient, isAmbiguousIdConflict} from '../lib/api';
 import MDEditor from './LocalizedMarkdownEditor';
 import MermaidMarkdown from './MermaidMarkdown';
 import { DECISION_STATUSES, DOCUMENT_TYPE_VALUES, type DecisionStatus, type Document, type DocumentType } from '../../types';
-import { decisionTemplate } from '../../utils/document-decision';
+import { documentTemplate } from '../../utils/document-template';
+import { documentTypeLabels } from '../lib/docs-tree';
 import { DecisionStatusBadge, decisionStatusLabels } from './DecisionStatusBadge';
 import AmbiguousIdNotice from './AmbiguousIdNotice';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -17,14 +18,6 @@ import { sanitizeUrlTitle } from '../utils/urlHelpers';
 import StoredDate from './StoredDate';
 import { documentIdKey } from '../../utils/document-id';
 import { ArchiveButton, ArchivedLabel, ArchiveRefusal, useRecordArchive } from './RecordArchive';
-
-const documentTypeLabels = {
-    readme: "README",
-    guide: "Guide",
-    specification: "Specification",
-    decision: "Decision record",
-    other: "General document",
-} satisfies Record<DocumentType, string>;
 
 // Custom MDEditor wrapper for proper height handling
 const MarkdownEditor = memo(function MarkdownEditor({
@@ -96,7 +89,8 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const [document, setDocument] = useState<Document | null>(null);
-    const [content, setContent] = useState<string>('');
+    // Only an untouched template follows type and language changes. An explicit empty body is valid.
+    const [body, setContent] = useState<string | undefined>('');
     const [originalContent, setOriginalContent] = useState<string>('');
     const [docTitle, setDocTitle] = useState<string>('');
     const [originalDocTitle, setOriginalDocTitle] = useState<string>('');
@@ -116,17 +110,15 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const currentDocument = document && routeIdentity && documentIdKey(document.id) === routeIdentity ? document : null;
     const isArchived = currentDocument?.archived === true;
     const docType = selectedType ?? currentDocument?.type ?? 'other';
+    const content = body ?? documentTemplate(docType, t);
     const decisionStatus = docType === 'decision' ? selectedStatus ?? currentDocument?.decisionStatus ?? 'proposed' : undefined;
     const statusChanged = decisionStatus !== currentDocument?.decisionStatus;
-    const hasChanges = content !== originalContent || docTitle !== originalDocTitle || docPath !== originalDocPath ||
+    const hasChanges = isNewDocument ? Boolean(docTitle.trim()) :
+        content !== originalContent || docTitle !== originalDocTitle || docPath !== originalDocPath ||
         docType !== (currentDocument?.type ?? 'other') || statusChanged;
     const changeType = (type: DocumentType) => {
         setSelectedType(type);
-        if (type === 'decision' && !content.trim()) {
-            setContent(decisionTemplate(t));
-        } else if (docType === 'decision' && !originalContent && content === decisionTemplate(t)) {
-            setContent('');
-        }
+        if (!content.trim()) setContent(undefined);
     };
     // The editor opens on request (the Edit button, `?edit=true` in the URL, the new page), but never
     // for an archived document: the request can come before or after the record has loaded.
@@ -156,7 +148,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             setOriginalDocTitle('');
             setDocPath('');
             setOriginalDocPath('');
-            setContent('');
+            setContent(undefined);
             setOriginalContent('');
         } else if (id) {
             setIsNewDocument(false);

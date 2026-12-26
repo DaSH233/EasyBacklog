@@ -10,9 +10,3 @@ export function documentDecisionStatus(type: DocumentType, value: unknown): Deci
 	if (!status) throw new Error(`Decision status must be one of: ${DECISION_STATUSES.join(", ")}.`);
 	return status;
 }
-
-export function decisionTemplate(translate: (heading: string) => string = (heading) => heading): string {
-	return ["Background", "Alternatives", "Decision", "Rationale", "Consequences", "Related tasks"]
-		.map((heading) => `## ${translate(heading)}`)
-		.join("\n\n");
-}
