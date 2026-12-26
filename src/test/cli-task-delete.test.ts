@@ -70,13 +70,15 @@ describe("backlog task delete", () => {
 		expect(await Bun.file(path).text()).toBe(before);
 	});
 
-	it("asks nothing and offers no confirmation flag", async () => {
+	it("supports read-only preview and no interactive bypass flag", async () => {
 		await task("create", "No questions");
 		await task("archive", "1");
 
 		const help = await task("delete", "--help");
 		const options = help.stdout.split("\n").flatMap((line) => line.match(/^\s+(?:-\w, )?--[\w-]+/) ?? []);
-		expect(options.map((option) => option.trim())).toEqual(["-h, --help"]);
+		expect(options.map((option) => option.trim())).toEqual(["--preview", "--expected-impact", "--json", "-h, --help"]);
+		const preview = await task("delete", "1", "--preview", "--json");
+		expect(JSON.parse(preview.stdout)).toMatchObject({ id: "TASK-1", affected: [], operation: "delete" });
 		for (const flag of ["--yes", "--force", "-y"]) {
 			const rejected = await task("delete", "1", flag);
 			expect(rejected.exitCode).not.toBe(0);
@@ -84,8 +86,11 @@ describe("backlog task delete", () => {
 		}
 		expect(await taskFiles("archive/tasks")).toEqual(["task-1 - No-questions.md"]);
 
-		// The test process has no terminal, so a prompt could not have been answered.
-		expect((await task("delete", "1")).exitCode).toBe(0);
+		const { revision } = JSON.parse(preview.stdout);
+		expect((await task("delete", "1", "--expected-impact", "stale")).exitCode).not.toBe(0);
+		expect((await task("delete", "1", "--expected-impact", revision, "--preview")).exitCode).not.toBe(0);
+		expect(await taskFiles("archive/tasks")).toHaveLength(1);
+		expect((await task("delete", "1", "--expected-impact", revision)).exitCode).toBe(0);
 		expect(await taskFiles("archive/tasks")).toEqual([]);
 	});
 
@@ -254,6 +259,7 @@ describe("backlog task delete", () => {
 		const originalLock = core.withCreateLock.bind(core);
 		const originalActive = core.filesystem.listTasks.bind(core.filesystem);
 		const originalArchived = core.filesystem.listArchivedTasks.bind(core.filesystem);
+		// Interleave during the first snapshot inside the allocator. It also supplies the subtask check.
 		let inAllocator = false;
 		let activeCalls = 0;
 		let archivedCalls = 0;
@@ -273,11 +279,11 @@ describe("backlog task delete", () => {
 			});
 		core.filesystem.listArchivedTasks = async () => {
 			const snapshot = await originalArchived();
-			if (inAllocator && ++archivedCalls === 2) archiveReady();
+			if (inAllocator && ++archivedCalls === 1) archiveReady();
 			return snapshot;
 		};
 		core.filesystem.listTasks = async (...args) => {
-			if (inAllocator && ++activeCalls === 2) {
+			if (inAllocator && ++activeCalls === 1) {
 				await archiveSnapshotReady;
 				// The archived snapshot is fixed before this actual move is attempted; active is read after.
 				try {

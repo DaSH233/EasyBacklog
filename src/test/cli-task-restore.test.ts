@@ -93,6 +93,7 @@ describe("backlog task restore", () => {
 		const originalLock = core.withCreateLock.bind(core);
 		const originalActive = core.filesystem.listTasks.bind(core.filesystem);
 		const originalArchived = core.filesystem.listArchivedTasks.bind(core.filesystem);
+		// Interleave during the first snapshot inside the allocator. It also supplies the subtask check.
 		let inAllocator = false;
 		let activeCalls = 0;
 		let archivedCalls = 0;
@@ -112,11 +113,11 @@ describe("backlog task restore", () => {
 			});
 		core.filesystem.listTasks = async (...args) => {
 			const snapshot = await originalActive(...args);
-			if (inAllocator && ++activeCalls === 3) activeReady();
+			if (inAllocator && ++activeCalls === 1) activeReady();
 			return snapshot;
 		};
 		core.filesystem.listArchivedTasks = async () => {
-			if (inAllocator && ++archivedCalls === 3) {
+			if (inAllocator && ++archivedCalls === 1) {
 				await activeSnapshotReady;
 				// Active is fixed before this actual restore is attempted; archived is read after.
 				try {

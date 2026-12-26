@@ -225,7 +225,7 @@ describe("CLI Integration", () => {
 
 			// Promote the draft
 			const success = await core.promoteDraft(draft.id, false);
-			expect(success).toBe(true);
+			expect(success).toMatchObject({ newId: expect.any(String) });
 
 			// Verify draft is no longer in drafts directory
 			const loadedDraft = await core.filesystem.loadDraft(draft.id);
@@ -273,7 +273,7 @@ describe("CLI Integration", () => {
 			const core = new Core(TEST_DIR);
 
 			const success = await core.promoteDraft("task-999", false);
-			expect(success).toBe(false);
+			expect(success).toBeNull();
 		});
 
 		it("should handle demoting non-existent task", async () => {

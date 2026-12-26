@@ -1,4 +1,4 @@
-import type { Task } from "../types/index.ts";
+import type { Task, TaskRemovalPreview } from "../types/index.ts";
 import { canonicalTaskId } from "./task-id.ts";
 import { createTaskRecordIndex } from "./task-record-index.ts";
 import { compareTaskIds } from "./task-sorting.ts";
@@ -334,4 +334,14 @@ export function formatDependencyCleanupMessage(
 ): string | null {
 	if (cleanedTaskIds.length === 0) return null;
 	return `Removed references to ${vacatedTaskId} from ${cleanedTaskIds.join(", ")}`;
+}
+
+export function formatRemovalPreview(preview: TaskRemovalPreview): string {
+	const lines = [`${preview.operation === "delete" ? "Delete" : "Demote"} ${preview.id}`];
+	for (const row of preview.affected) {
+		const links = [row.dependency ? "dependency" : "", row.reference ? "reference" : ""].filter(Boolean).join(" and ");
+		lines.push(`${row.id} (${row.kind}): remove ${links}${row.becomesReady ? " (becomes ready)" : ""}`);
+	}
+	if (!preview.affected.length) lines.push("No dependent records will change.");
+	return lines.join("\n");
 }

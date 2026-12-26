@@ -56,6 +56,8 @@ async function withTaskViewer(
 		tasks?: Task[];
 		selectedTask?: Task;
 		loadDetail?: (id: string) => Promise<Task | null>;
+		preview?: Core["previewTaskRemoval"];
+		demote?: Core["demoteTask"];
 		update?: (id: string, change: TaskUpdateInput) => Promise<Task>;
 	},
 	run: (context: {
@@ -84,6 +86,8 @@ async function withTaskViewer(
 				loadConfig: async () => null,
 			},
 			getTaskWithSubtasks: options.loadDetail ?? (async () => null),
+			previewTaskRemoval: options.preview,
+			demoteTask: options.demote,
 			updateTaskFromInput: options.update,
 			editTaskInTui: async (_taskId: string, _screen: unknown, selectedTask?: Task) => ({
 				changed: false,
@@ -126,6 +130,29 @@ async function withTaskViewer(
 }
 
 describe("task viewer keeps keyboard focus when it rebuilds its panes", () => {
+	it("previews on d, cancels without writing and passes the reviewed revision on confirmation", async () => {
+		const calls: string[] = [];
+		await withTaskViewer(
+			{
+				preview: async (id, operation) => {
+					calls.push("review");
+					return { id, operation, revision: "current", affected: [] };
+				},
+				demote: async (id, _commit, opts) => {
+					calls.push(`${id} ${opts?.expectedImpact}`);
+					return { success: true, newId: "DRAFT-1", cleanedTaskIds: [] };
+				},
+			},
+			async ({ screen, selectedId }) => {
+				await pressKeys(screen, "d", "escape");
+				expect(calls).toEqual(["review"]);
+				expect(selectedId()).toBe("TASK-1");
+				await pressKeys(screen, "d", "enter");
+				expect(calls).toEqual(["review", "review", "TASK-1 current"]);
+				expect(selectedId()).toBe("TASK-2");
+			},
+		);
+	});
 	it("moves the selection with j, k and the arrow keys after each of two editor sessions", async () => {
 		await withTaskViewer({}, async ({ screen, selectedId }) => {
 			await pressKeys(screen, "j");

@@ -152,6 +152,8 @@
 	"Archived": "已归档",
 	"Archive Task": "归档任务",
 	"Move this task off the board into the archive": "将此任务从看板移至归档",
+	"Remove dependency": "移除依赖",
+	"Becomes ready": "将可开工",
 	"Demote": "转为草稿",
 	"Demote to draft": "转为草稿",
 	"Demoting…": "正在转为草稿…",

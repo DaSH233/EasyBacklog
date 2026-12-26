@@ -344,7 +344,7 @@ describe("moving a record between tasks and drafts leaves every other file alone
 		const promoted = await backlog("draft", "promote", "1");
 
 		expect(promoted.exitCode).toBe(0);
-		expect(promoted.stdout).toBe("Promoted draft DRAFT-1\n");
+		expect(promoted.stdout).toBe("Promoted draft DRAFT-1\nNew task: TASK-3\n");
 		expect(await readFolder(tasksDir)).toEqual({
 			...tasksBefore,
 			[fileName(TASK, 3, "Idea")]: expect.stringContaining("id: TASK-3\n"),

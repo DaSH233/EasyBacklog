@@ -21,7 +21,12 @@ const localTask: Task = {
 	source: "local",
 };
 
+const originalPreview = apiClient.previewTaskRemoval;
 function setupDom(): HTMLElement {
+	apiClient.previewTaskRemoval = async (id, operation) => ({
+		id, operation, revision: "checked",
+		affected: [{ id: "BACK-420", kind: "task", reference: true, dependency: true, becomesReady: true }],
+	});
 	dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
 		url: "http://localhost",
 	});
@@ -101,6 +106,7 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 afterEach(() => {
+apiClient.previewTaskRemoval = originalPreview;
 	if (root) {
 		act(() => root?.unmount());
 		root = null;
@@ -146,12 +152,16 @@ describe("Web task demotion", () => {
 			apiCalls += 1;
 			return { success: true, cleanedTaskIds: [] };
 		};
-		window.confirm = () => false;
+		let question="";
+		window.confirm = (prompt) => {
+			question = prompt ?? "";
+			return false;
+		};
 
 		try {
 			await renderModal(localTask);
 			await click(findDemoteButton(container) as HTMLButtonElement);
-			expect(apiCalls).toBe(0);
+			expect(question).toContain("BACK-420");expect(question).toContain("Becomes ready");expect(apiCalls).toBe(0);
 		} finally {
 			apiClient.demoteTask = originalDemoteTask;
 		}

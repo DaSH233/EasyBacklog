@@ -1,3 +1,4 @@
+import { removalLines } from "../lib/removal-preview";
 import { documentIdsEqual } from "../../utils/document-id";
 import { decisionReferenceKey } from "../../utils/document-decision";
 import { decisionStatusLabels } from "./DecisionStatusBadge";
@@ -38,7 +39,7 @@ interface Props {
   onTaskUpdated?: (task: Task) => void; // Acknowledges a write before older parent reads can arrive
   onSubmit?: (taskData: Partial<Task>) => Promise<void>; // For creating new tasks
   onArchive?: () => Promise<void> | void; // For archiving tasks
-  onDependencyCleanup?: (taskId: string, cleanedTaskIds: string[]) => void; // Reports records that lost a reference
+  onDependencyCleanup?: (taskId: string, cleanedTaskIds: string[], newId?: string) => void; // Reports records that lost a reference
   availableStatuses?: string[]; // Available statuses for new tasks
   decisions?: BacklogDocument[];
   availableTasks?: Task[]; // Shared task corpus for dependency selection
@@ -522,6 +523,12 @@ export const TaskDetailsModal: React.FC<Props> = ({
       }
       const updated = await apiClient.updateTask(task.id, { ...updates, expectedRevision: formRevisionRef.current });
       if (modalIdentityRef.current === identity && editSessionRef.current === session) {
+        if (isDraftMode && updated.id !== task.id && updates.status && updates.status.toLowerCase() !== "draft") {
+          onDependencyCleanup?.(task.id, [], updated.id);
+          window.dispatchEvent(new window.Event("drafts-updated"));
+          onClose();
+          return updated;
+        }
         formRevisionRef.current = updated.revision;
         formBaselineRef.current = buildTaskDetailsFormState({
           task: updated, isCreateMode: false, isDraftMode, availableStatuses,
@@ -1164,7 +1171,6 @@ export const TaskDetailsModal: React.FC<Props> = ({
 
 	const handleDemote = async () => {
 		if (!task || !canDemote || activeDemotionRequest.current !== null) return;
-		if (!window.confirm(t("Demote \"{0}\" to draft? It will be moved to the drafts folder.", { "0": task.title }))) return;
 
 		const request = { identity: modalIdentity };
 		activeDemotionRequest.current = request;
@@ -1186,11 +1192,17 @@ export const TaskDetailsModal: React.FC<Props> = ({
 			onClose();
 		};
 		setDemoting(true);
+		let writeStarted = false;
 		setError(null);
 		try {
-			const { cleanedTaskIds } = await apiClient.demoteTask(task.id);
+			const preview = await apiClient.previewTaskRemoval(task.id, "demote");
 			if (!isCurrentRequest()) return;
-			onDependencyCleanup?.(task.id, cleanedTaskIds);
+			const prompt = t('Demote "{0}" to draft? It will be moved to the drafts folder.', { "0": task.title });
+			if (!window.confirm([prompt, removalLines(preview, t)].filter(Boolean).join("\n\n"))) return;
+			writeStarted = true;
+			const { cleanedTaskIds, newId } = await apiClient.demoteTask(task.id, preview.revision);
+			if (!isCurrentRequest()) return;
+			onDependencyCleanup?.(task.id, cleanedTaskIds, newId);
 			try {
 				window.dispatchEvent(new window.Event("drafts-updated"));
 				if (onSaved) await onSaved();
@@ -1215,10 +1227,10 @@ export const TaskDetailsModal: React.FC<Props> = ({
 								? "The task was moved to drafts, but recording the Git commit failed. The view was refreshed; verify the draft before retrying."
 								: "The task was moved to drafts, but a later step failed. The view was refreshed; verify the draft and dependent tasks before retrying."
 						: "The demotion encountered a filesystem failure and may have left both task and draft copies. The view was refreshed; inspect them before retrying.";
-				await finishWithRefreshWarning(message);
+				await finishWithRefreshWarning(err instanceof Error ? message + "\n" + err.message : message);
 				return;
 			}
-			if (err instanceof NetworkError) {
+			if (writeStarted && err instanceof NetworkError) {
 				await finishWithRefreshWarning(
 					"The demotion request may have succeeded, but its response was lost. Check the task and drafts views before retrying.",
 				);

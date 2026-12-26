@@ -1281,7 +1281,10 @@ export class FileSystem {
 	}
 
 	// Core's vacated-ID cleanup owns the task, draft and allocator locks for this move and its cleanup.
-	async demoteTask(taskId: string, onMoved?: (fromPath: string, toPath: string) => void): Promise<boolean> {
+	async demoteTask(
+		taskId: string,
+		onMoved?: (fromPath: string, toPath: string, newId: string) => void,
+	): Promise<boolean> {
 		// Load the task. A missing task is the only false result; filesystem failures must reach
 		// callers so the Web API can distinguish an operational failure from a 404.
 		const task = await this.loadTask(taskId);
@@ -1320,7 +1323,7 @@ export class FileSystem {
 			}
 			throw error;
 		}
-		onMoved?.(task.filePath, savedPath);
+		onMoved?.(task.filePath, savedPath, newDraftId);
 
 		return true;
 	}

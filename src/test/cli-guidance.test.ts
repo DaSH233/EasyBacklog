@@ -397,7 +397,7 @@ describe("CLI Integration", () => {
 			expect(archiveHelp).toContain("Its ID stays reserved");
 			expect(archiveHelp).toContain("no other task is changed");
 			expect(taskHelp).toContain("archive <taskId>");
-			expect(taskHelp).toContain("delete <taskId>");
+			expect(taskHelp).toContain("delete [options] <taskId>");
 			expect(taskHelp.replace(/\s+/g, " ")).toContain(
 				"permanently delete an archived task and release its ID once no other branch or worktree still holds the task",
 			);
@@ -406,7 +406,9 @@ describe("CLI Integration", () => {
 			expect(deleteHelp).toContain("Its ID is released once no other branch or worktree still holds the task.");
 			expect(deleteHelp).toContain("A task must be archived first (backlog task archive)");
 			expect(deleteHelp).toContain("a task whose subtasks still exist, as tasks or as drafts, is not deleted.");
-			expect(deleteHelp).toContain("There is no prompt.");
+			expect(deleteHelp).toContain("Interactive use asks for confirmation.");
+			expect(deleteHelp).toContain("--preview");
+			expect(deleteHelp).toContain("--expected-impact <revision>");
 			expect(deleteHelp).toContain("Dependencies and references that other tasks and drafts hold to it are removed.");
 			expect(deleteHelp).toContain("followed by the tasks and drafts that lost a dependency or reference");
 			expect(deleteHelp).not.toContain("held by drafts");

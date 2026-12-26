@@ -80,7 +80,7 @@ import { scrollableViewer } from "./ui/tui.ts";
 import { type AgentSelectionValue, processAgentSelection } from "./utils/agent-selection.ts";
 import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { launchBrowser } from "./utils/browser-launch.ts";
-import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
+import { formatDependencyCleanupMessage, formatRemovalPreview } from "./utils/dependency-graph.ts";
 import { documentNotFoundMessage } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
@@ -1972,7 +1972,7 @@ function getTaskReadOutputMode(options: ReadOutputOptions): ReadOutputMode | nul
 }
 
 taskCmd.hook("preSubcommand", (command, subcommand) => {
-	if (command.opts().json && !["list", "view", "promote-answer"].includes(subcommand.name())) {
+	if (command.opts().json && !["list", "view", "promote-answer", "delete", "demote"].includes(subcommand.name())) {
 		// Reported by the subcommand, like any other option it does not accept.
 		subcommand.error("error: unknown option '--json'", { code: "commander.unknownOption", exitCode: 1 });
 	}
@@ -4207,27 +4207,65 @@ addHelpSchema(taskCmd.command("archive <taskId>"), {
 		console.log(`Archived task ${task.id}`);
 	});
 
+type RemovalOptions = { preview?: boolean; json?: boolean; expectedImpact?: string };
+
+async function reviewRemoval(core: Core, taskId: string, operation: "demote" | "delete", options: RemovalOptions) {
+	const json = taskReadOptions(options).json;
+	if (options.expectedImpact !== undefined) {
+		if (options.preview) throw new Error("Use --expected-impact only when applying a previous preview.");
+		return { expectedImpact: options.expectedImpact };
+	}
+	if (!options.preview && (!hasInteractiveTTY || json)) return {};
+	const impact = await core.previewTaskRemoval(taskId, operation, { includeCrossBranch: false });
+	if (options.preview) {
+		if (json) printJson({ schemaVersion: 1, kind: "task-removal-preview", ...impact });
+		else console.log(formatRemovalPreview(impact));
+		return null;
+	}
+	if (impact.affected.length || operation === "delete") {
+		console.log(formatRemovalPreview(impact));
+		if ((await clack.confirm({ message: "Proceed with these changes?", initialValue: false })) !== true) {
+			console.log(NO_CHANGES_APPLIED);
+			return null;
+		}
+	}
+	return { expectedImpact: impact.revision };
+}
+
 addHelpSchema(taskCmd.command("delete <taskId>"), {
 	required: [{ name: "taskId", type: "Task ID", description: "Archived task to delete" }],
-	optional: [],
+	optional: [
+		{ name: "preview", type: "Boolean", description: "Show impact without changing files" },
+		{ name: "expected-impact", type: "String", description: "Apply only the reviewed preview revision" },
+		{ name: "json", type: "Boolean", description: "Return a JSON result" },
+	],
 	writes:
-		"Permanently removes an archived task. Its ID is released once no other branch or worktree still holds the task. Dependencies and references that other tasks and drafts hold to it are removed. A task must be archived first (backlog task archive), and a task whose subtasks still exist, as tasks or as drafts, is not deleted. There is no prompt.",
+		"Permanently removes an archived task. Its ID is released once no other branch or worktree still holds the task. Dependencies and references that other tasks and drafts hold to it are removed. A task must be archived first (backlog task archive), and a task whose subtasks still exist, as tasks or as drafts, is not deleted. Interactive use asks for confirmation.",
 	output: "Delete confirmation text, followed by the tasks and drafts that lost a dependency or reference",
 	examples: ["backlog task archive {{TASK_ID:1}}", "backlog task delete {{TASK_ID:1}}"],
 })
 	.description(
 		"permanently delete an archived task and release its ID once no other branch or worktree still holds the task",
 	)
-	.action(async (taskId: string) => {
+	.option("--preview", "list affected dependencies, references and newly ready tasks without writing")
+	.option("--expected-impact <revision>", "apply only if the reviewed --preview --json revision still matches")
+	.option("--json", "print versioned machine-readable JSON output")
+	.action(async (taskId: string, options: RemovalOptions) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
+		const reviewed = await reviewRemoval(core, taskId, "delete", options);
+		if (!reviewed) return;
 		const task = await core.loadTaskById(taskId, { includeCrossBranch: false });
-		const deletion = task ? await core.deleteTask(task.id, undefined, { includeCrossBranch: false }) : null;
+		const deletion = task
+			? await core.deleteTask(task.id, undefined, { includeCrossBranch: false, ...reviewed })
+			: null;
 		if (!task || !deletion?.success) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
 			return;
 		}
+		if (taskReadOptions(options).json)
+			return printJson({ schemaVersion: 1, kind: "task-delete", oldId: task.id, ...deletion });
 		console.log(`Deleted task ${task.id}`);
 		const cleanupMessage = formatDependencyCleanupMessage(task.id, deletion.cleanedTaskIds);
 		if (cleanupMessage) {
@@ -4272,14 +4310,24 @@ taskCmd
 taskCmd
 	.command("demote <taskId>")
 	.description("move task back to drafts")
-	.action(async (taskId: string) => {
+	.option("--preview", "list affected dependencies, references and newly ready tasks without writing")
+	.option("--expected-impact <revision>", "apply only if the reviewed --preview --json revision still matches")
+	.option("--json", "print versioned machine-readable JSON output")
+	.action(async (taskId: string, options: RemovalOptions) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
+			const reviewed = await reviewRemoval(core, taskId, "demote", options);
+			if (!reviewed) return;
 			const task = await core.loadTaskById(taskId, { includeCrossBranch: false });
-			const demotion = task ? await core.demoteTask(task.id, undefined, { includeCrossBranch: false }) : null;
+			const demotion = task
+				? await core.demoteTask(task.id, undefined, { includeCrossBranch: false, ...reviewed })
+				: null;
 			if (task && demotion?.success) {
+				if (taskReadOptions(options).json)
+					return printJson({ schemaVersion: 1, kind: "task-demote", oldId: task.id, ...demotion });
 				console.log(`Demoted task ${task.id}`);
+				console.log(`New draft: ${demotion.newId}`);
 				const cleanupMessage = formatDependencyCleanupMessage(task.id, demotion.cleanedTaskIds);
 				if (cleanupMessage) {
 					console.log(cleanupMessage);
@@ -4589,14 +4637,19 @@ draftCmd
 draftCmd
 	.command("promote <taskId>")
 	.description("promote draft to task")
+	.option("--json", "print the source and destination IDs as JSON")
 	.option("--force", "allow completion with unchecked items")
 	.action(async (taskId: string, options) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
 			// Same as archive: the argument selects the file, so it must not be re-resolved by ID.
-			if (await core.promoteDraft(taskId, undefined, options.force)) {
-				console.log(`Promoted draft ${normalizeId(taskId, DRAFT_PREFIX)}`);
+			const result = await core.promoteDraft(taskId, undefined, options.force);
+			if (result) {
+				const oldId = result.oldId;
+				if (options.json) return printJson({ schemaVersion: 1, kind: "draft-promote", oldId, newId: result.newId });
+				console.log(`Promoted draft ${oldId}`);
+				console.log(`New task: ${result.newId}`);
 			} else {
 				console.error(`Draft ${taskId} not found.`);
 				process.exitCode = 1;

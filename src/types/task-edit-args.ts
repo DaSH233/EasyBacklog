@@ -49,4 +49,4 @@ export interface TaskEditArgs {
 	definitionOfDoneUncheck?: number[];
 }
 
-export type TaskEditRequest = TaskEditArgs & { id: string };
+export type TaskEditRequest = TaskEditArgs & { id: string; preview?: boolean; expectedImpact?: string };

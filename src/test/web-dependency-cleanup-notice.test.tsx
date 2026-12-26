@@ -119,6 +119,7 @@ const respond = async (url: URL, init?: RequestInit): Promise<Response> => {
 		const task = tasks.find((candidate) => candidate.id === id);
 		return task ? json(task) : json({ error: `Task ${id} not found` }, 404);
 	}
+	if (url.pathname.endsWith("/demote") && init?.method !== "POST") return json({ revision: "v1", affected: [] });
 	const lifecycleRoute = init?.method === "POST" ? url.pathname.match(/^\/api\/tasks\/([^/]+)\/(archive|demote)$/) : null;
 	if (lifecycleRoute) {
 		const id = decodeURIComponent(lifecycleRoute[1] ?? "");

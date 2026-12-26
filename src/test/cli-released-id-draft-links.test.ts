@@ -72,7 +72,7 @@ describe("drafts that link to a task whose ID is released", () => {
 				return await task("delete", "1");
 			},
 		],
-		["demote", "Demoted task TASK-1", async () => await task("demote", "1")],
+		["demote", "Demoted task TASK-1\nNew draft: DRAFT-3", async () => await task("demote", "1")],
 	])(
 		"%s removes the draft's dependency and reference, names the draft, and the reused ID is not linked",
 		async (_operation, confirmation, release) => {

@@ -15,6 +15,7 @@ import type {
 	SearchResult,
 	SearchResultType,
 	Task,
+	TaskRemovalPreview,
 	TaskStatus,
 	TaskUpdateInput,
 } from "../../types/index.ts";
@@ -73,6 +74,8 @@ export function readDemotionFailureCause(error: unknown): "cleanup" | "commit" |
 
 /** Demoting vacates a task ID: `cleanedTaskIds` names the records that lost a reference to it. */
 export interface TaskVacancyResponse {
+	newId?: string;
+	oldId?: string;
 	success: boolean;
 	cleanedTaskIds: string[];
 }
@@ -382,7 +385,11 @@ export class ApiClient {
 	}
 
 	async promoteDraft(id: string) {
-		return this.writeTask<{ success: boolean }>(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`, "POST", {});
+		return this.writeTask<{ success: boolean; newId: string; oldId: string }>(
+			`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`,
+			"POST",
+			{},
+		);
 	}
 
 	async createTask(task: Omit<Task, "id" | "createdDate">): Promise<Task> {
@@ -436,9 +443,17 @@ export class ApiClient {
 		});
 	}
 
-	async demoteTask(id: string): Promise<TaskVacancyResponse> {
+	async previewTaskRemoval(id: string, operation: TaskRemovalPreview["operation"]): Promise<TaskRemovalPreview> {
+		const key = encodeURIComponent(id);
+		return this.fetchJson(
+			operation === "demote" ? `${API_BASE}/tasks/${key}/demote` : `${API_BASE}/archive/tasks/${key}`,
+		);
+	}
+
+	async demoteTask(id: string, expectedImpact?: string): Promise<TaskVacancyResponse> {
 		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/demote`, {
 			method: "POST",
+			body: JSON.stringify({ expectedImpact }),
 		});
 		return response.json();
 	}

@@ -519,7 +519,8 @@ export class BacklogServer {
 						POST: async (req: Request & { params: { id: string } }) => await this.handleArchiveTask(req.params.id),
 					},
 					"/api/tasks/:id/demote": {
-						POST: async (req: Request & { params: { id: string } }) => await this.handleDemoteTask(req.params.id),
+						GET: async (req: Request & { params: { id: string } }) => this.handleDemoteTask(req, req.params.id),
+						POST: async (req: Request & { params: { id: string } }) => await this.handleDemoteTask(req, req.params.id),
 					},
 					"/api/statuses": {
 						GET: async () => await this.handleGetStatuses(),
@@ -1346,10 +1347,23 @@ export class BacklogServer {
 
 		try {
 			// editTaskOrDraft keeps a draft a draft, or promotes it when a real status is requested.
-			const updatedTask = isDraftId(taskId)
-				? (await this.core.editTaskOrDraft(taskId, updateInput)).task
-				: await this.core.updateTaskFromInput(taskId, updateInput);
-			return Response.json(updatedTask);
+			const demoting = updateInput.status?.trim().toLowerCase() === "draft";
+			if (updates.expectedImpact !== undefined && (!demoting || typeof updates.expectedImpact !== "string")) {
+				return Response.json({ error: "Invalid demotion preview revision" }, { status: 400 });
+			}
+			if (isDraftId(taskId) || demoting) {
+				const result = await this.core.editTaskOrDraft(taskId, updateInput, undefined, {
+					expectedImpact: updates.expectedImpact,
+				});
+				if (result.oldId) this.broadcastDataUpdated();
+				return Response.json({
+					...result.task,
+					...(result.oldId
+						? { oldId: result.oldId, newId: result.task.id, cleanedTaskIds: result.cleanedTaskIds }
+						: {}),
+				});
+			}
+			return Response.json(await this.core.updateTaskFromInput(taskId, updateInput));
 		} catch (error) {
 			const problem = taskWriteProblem(error);
 			if (problem) return problem;
@@ -1539,16 +1553,24 @@ export class BacklogServer {
 		}
 	}
 
-	private async handleDemoteTask(taskId: string): Promise<Response> {
+	private async handleDemoteTask(req: Request, taskId: string): Promise<Response> {
 		try {
-			const { success, cleanedTaskIds } = await this.core.demoteTask(taskId);
+			if (req.method === "GET") return Response.json(await this.core.previewTaskRemoval(taskId, "demote"));
+			const { expectedImpact } = await this.readOptionalJsonBody(req);
+			if (expectedImpact !== undefined && typeof expectedImpact !== "string")
+				return Response.json({ error: "Invalid preview revision" }, { status: 400 });
+			const { success, newId, cleanedTaskIds } = await this.core.demoteTask(taskId, undefined, { expectedImpact });
 			if (!success) {
 				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 			}
 
 			this.broadcastDataUpdated();
-			return Response.json({ success: true, cleanedTaskIds });
+			return Response.json({ success: true, oldId: taskId, newId, cleanedTaskIds });
 		} catch (error) {
+			if (error instanceof MilestoneOperationError) return Response.json({ error: error.message }, { status: 400 });
+			if (error instanceof RecordChangedError) return Response.json({ error: error.message }, { status: 409 });
+			if (error instanceof Error && error.message.startsWith("Task not found:"))
+				return Response.json({ error: error.message }, { status: 404 });
 			const message = error instanceof Error ? error.message : "Failed to demote task";
 			const conflict = isAmbiguousTaskIdError(error) || isCreateLockError(error) || isTaskLockError(error);
 			const knownDemotionState = readMovedState(error, "demotionState");
@@ -1889,7 +1911,8 @@ export class BacklogServer {
 			if (!success) {
 				return Response.json({ error: "Draft not found" }, { status: 404 });
 			}
-			return Response.json({ success: true });
+			this.broadcastDataUpdated();
+			return Response.json({ success: true, ...success });
 		} catch (error) {
 			const problem = taskWriteProblem(error);
 			if (problem) return problem;
@@ -1897,7 +1920,10 @@ export class BacklogServer {
 			if (isCreateLockError(error) || isAmbiguousIdError(error) || isTaskLockError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
 			}
-			return Response.json({ error: "Failed to promote draft" }, { status: 500 });
+			return Response.json(
+				{ error: error instanceof Error ? formatErrorForWeb(error.message) : "Failed to promote draft" },
+				{ status: 500 },
+			);
 		}
 	}
 

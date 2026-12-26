@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { $ } from "bun";
@@ -78,7 +78,7 @@ describe("draft/task lifecycle auto-commit scoping", () => {
 		await seedUnrelatedDirtyState();
 
 		const ok = await core.promoteDraft(draft.id, true);
-		expect(ok).toBe(true);
+		expect(ok).toMatchObject({ newId: expect.any(String) });
 
 		expect(await (await core.getGitOps()).getLastCommitMessage()).toContain("backlog: Promote draft");
 		const committed = await committedFilesOfLastCommit();
@@ -102,6 +102,24 @@ describe("draft/task lifecycle auto-commit scoping", () => {
 		await expectUnrelatedStateUntouched(committed);
 	});
 
+	it("reports the saved IDs and cleaned records if Git fails after a conversion", async () => {
+		const { task } = await core.createTaskFromInput({ title: "Convert" }, true);
+		const { task: dependent } = await core.createTaskFromInput({ title: "Dependent", dependencies: [task.id] }, true);
+		const commit = spyOn(core.gitOps, "commitFiles").mockRejectedValue(new Error("Git offline"));
+		try {
+			await expect(core.demoteTask(task.id, true)).rejects.toThrow(/TASK-1 to DRAFT-1.*Git commit failed.*TASK-2/);
+			expect((await core.fs.loadTask(dependent.id))?.dependencies).toEqual([]);
+			expect(await core.fs.loadTask(task.id)).toBeNull();
+			expect(await core.fs.listDrafts()).toHaveLength(1);
+			expect((await core.demoteTask(task.id, false)).success).toBe(false);
+			await expect(core.promoteDraft("DRAFT-1", true)).rejects.toThrow(/DRAFT-1 to TASK-3.*committing.*failed/);
+			expect(await core.promoteDraft("DRAFT-1", false)).toBeNull();
+			expect(await core.fs.listDrafts()).toHaveLength(0);
+			expect((await core.fs.loadTask("TASK-3"))?.title).toBe("Convert");
+		} finally {
+			commit.mockRestore();
+		}
+	});
 	it("archiveDraft does not sweep unrelated files", async () => {
 		const { task: draft } = await core.createTaskFromInput(
 			{ title: "Archive Me", status: "Draft", description: "d" },

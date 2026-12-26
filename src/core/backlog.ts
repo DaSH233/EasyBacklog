@@ -18,6 +18,7 @@ import { type GitBranchTip, type GitIndexEntry, GitOperations } from "../git/ope
 import { FrontmatterReferenceError } from "../markdown/frontmatter.ts";
 import { parseTask } from "../markdown/parser.ts";
 import { assertSectionInputHasNoMarkerLines, assertValidChecklistMarks } from "../markdown/structured-sections.ts";
+import type { TaskRemovalPreview } from "../types/index.ts";
 import {
 	type AcceptanceCriterion,
 	type BacklogConfig,
@@ -72,7 +73,8 @@ import {
 	noProjectsConfiguredMessage,
 	resolveProjectValue,
 } from "../utils/project-config.ts";
-import { assertRecordRevision } from "../utils/record-revision.ts";
+import { createReadinessGraph, getTaskReadiness } from "../utils/readiness.ts";
+import { assertRecordRevision, getRecordRevision, RecordChangedError } from "../utils/record-revision.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import {
 	getCanonicalStatus as resolveCanonicalStatus,
@@ -195,6 +197,7 @@ interface TaskQueryOptions {
 }
 
 interface TaskReadOptions {
+	expectedImpact?: string;
 	includeCrossBranch?: boolean;
 	refreshCrossBranch?: boolean;
 }
@@ -226,6 +229,7 @@ export interface TuiTaskEditResult {
  * carries the ID its file name gives it, which is the identity its lock and its save use.
  */
 type VacatedIdCleanup = {
+	originals: { tasks: Task[]; archivedTasks: Task[]; drafts: Task[] };
 	active: Task[];
 	archived: Task[];
 	drafts: Array<Task & { filePath: string }>;
@@ -257,9 +261,14 @@ function markRecordAlreadyMoved(
 	error: unknown,
 	state: "archiveState" | "demotionState",
 	demotionFailureCause?: "cleanup" | "commit",
+	move?: string,
+	updated?: string[],
 ): Error {
 	const failure = error instanceof Error ? error : new Error(String(error));
 	(failure as Error & Record<string, unknown>)[state] = "moved";
+	if (move)
+		failure.message = `${move}. ${demotionFailureCause === "commit" ? "Git commit failed" : "Reference cleanup failed"}. ${failure.message}`;
+	if (updated?.length) failure.message += `. References updated: ${updated.join(", ")}.`;
 	if (state === "demotionState" && demotionFailureCause) {
 		(failure as Error & Record<string, unknown>).demotionFailureCause = demotionFailureCause;
 	}
@@ -272,6 +281,7 @@ function markRecordAlreadyMoved(
  * of making it silently.
  */
 export interface VacatedTaskResult {
+	newId?: string;
 	success: boolean;
 	cleanedTaskIds: string[];
 }
@@ -296,6 +306,7 @@ export function formatCleanupResult(
 }
 
 interface TaskEditResult {
+	oldId?: string;
 	task: Task;
 	cleanedTaskIds: string[];
 }
@@ -1129,10 +1140,94 @@ export class Core {
 			}
 		}
 		return {
+			originals: { tasks: activeTasks, archivedTasks, drafts },
 			active: sanitizeVacatedTaskLinks(others(activeTasks), vacatedTaskId),
 			archived: sanitizeVacatedTaskLinks(others(archivedTasks), vacatedTaskId),
 			drafts: cleanedDrafts,
 		};
+	}
+
+	/** Inspect the exact cleanup without allocating an ID or acquiring write locks. */
+	async previewTaskRemoval(
+		id: string,
+		operation: TaskRemovalPreview["operation"],
+		options: TaskReadOptions = {},
+	): Promise<TaskRemovalPreview> {
+		const target =
+			operation === "delete"
+				? await this.loadArchivedTask(id, "delete", options)
+				: await this.loadTaskForMutation(id, options);
+		if (!target) throw new Error(`Task not found: ${id}`);
+		const cleanup = await this.collectVacatedIdCleanup(target.id);
+		return this.describeRemoval(target.id, operation, cleanup);
+	}
+
+	private async describeRemoval(
+		id: string,
+		operation: TaskRemovalPreview["operation"],
+		cleanup: VacatedIdCleanup,
+	): Promise<TaskRemovalPreview> {
+		const { tasks, archivedTasks, drafts } = cleanup.originals;
+		const records = [...tasks, ...archivedTasks];
+		const matches = records.filter((t) => taskIdsEqual(t.id, id));
+		const target = matches[0];
+		if (!target || matches.length !== 1 || (operation === "delete") !== archivedTasks.includes(target))
+			throw new Error(`Cannot preview ${operation} for ${id}. Verify its identity and status.`);
+		if (operation === "delete") this.checkDeletionSubtasks(target, cleanup);
+		const graph = createReadinessGraph({
+			tasks,
+			archivedTasks,
+			statuses: (await this.fs.loadConfig())?.statuses,
+			ambiguousIds: this.getContestedTaskIds(),
+		});
+		const originals = new Map([...records, ...drafts].map((t) => [t.filePath, t]));
+		const targets = vacatedIdCleanupTargets(cleanup);
+		const affected = targets.map((item, index) => {
+			const previous = originals.get(item.filePath);
+			if (!previous) throw new Error(`Cannot identify ${item.id} for preview.`);
+			const kind =
+				index < cleanup.active.length
+					? ("task" as const)
+					: index < cleanup.active.length + cleanup.archived.length
+						? ("archived" as const)
+						: ("draft" as const);
+			return {
+				id: item.id,
+				kind,
+				dependency: previous.dependencies.length !== item.dependencies.length,
+				reference: (previous.references?.length ?? 0) !== (item.references?.length ?? 0),
+				becomesReady:
+					kind === "task" && !getTaskReadiness(previous, graph).isReady && getTaskReadiness(item, graph).isReady,
+			};
+		});
+		const revision = getRecordRevision(
+			JSON.stringify([id, operation, target.revision, affected, targets.map((t) => [t.filePath, t.revision])]),
+		);
+		return { id, operation, revision, affected };
+	}
+
+	private checkDeletionSubtasks(current: Task, cleanup: VacatedIdCleanup) {
+		const { tasks, archivedTasks, drafts } = cleanup.originals;
+		const subtasks = findDirectSubtasks(current, [...tasks, ...archivedTasks, ...drafts]);
+		if (subtasks.length)
+			throw new TaskHasSubtasksError(
+				current.id,
+				subtasks.map((t) => t.id),
+			);
+	}
+
+	private async verifyRemoval(
+		id: string,
+		operation: TaskRemovalPreview["operation"],
+		cleanup: VacatedIdCleanup,
+		expected?: string,
+	) {
+		if (expected === undefined) return;
+		if ((await this.describeRemoval(id, operation, cleanup)).revision !== expected) {
+			const error = new RecordChangedError("Task", id);
+			error.message = `The impact of ${operation} on ${id} has changed. Review the preview again.`;
+			throw error;
+		}
 	}
 
 	/**
@@ -1214,18 +1309,21 @@ export class Core {
 		filePaths: string[];
 	}> {
 		const filePaths: string[] = [];
+		const written: string[] = [];
 		const updatedDate = formatUtcTimestamp();
 		const writeAll = async () => {
 			for (const task of cleanup.active) {
 				const updated = { ...task, updatedDate };
 				const savedPath = await this.fs.saveTask(updated);
 				filePaths.push(savedPath);
+				written.push(task.id);
 				this.contentStore?.upsertTask({ ...updated, filePath: savedPath });
 			}
 			for (const task of cleanup.archived) {
 				const updated = { ...task, updatedDate };
 				const savedPath = await this.fs.saveTask(updated);
 				filePaths.push(savedPath);
+				written.push(task.id);
 				// The record stays archived, with the reference gone. Refresh exactly this file in any
 				// in-process ContentStore: a record elsewhere claiming the same ID is a conflict this
 				// cleanup has no business dissolving.
@@ -1234,13 +1332,23 @@ export class Core {
 			for (const draft of cleanup.drafts) {
 				const savedPath = await this.fs.saveDraft({ ...draft, updatedDate });
 				filePaths.push(savedPath);
+				written.push(draft.id);
 				if (draft.filePath !== savedPath) filePaths.push(draft.filePath);
 			}
 		};
 		// One notification for the whole cleanup, as the bulk writer does for a batch of edits.
-		if (this.contentStore) await this.contentStore.batchTaskUpdates(writeAll);
-		else await writeAll();
-		return { cleanedTaskIds: vacatedIdCleanupTargets(cleanup).map((record) => record.id), filePaths };
+		try {
+			if (this.contentStore) await this.contentStore.batchTaskUpdates(writeAll);
+			else await writeAll();
+		} catch (error) {
+			const pending = vacatedIdCleanupTargets(cleanup)
+				.slice(written.length)
+				.map((record) => record.id);
+			const failure = error instanceof Error ? error : new Error(String(error));
+			failure.message += `. References updated: ${written.join(", ") || "none"}. Still to check: ${pending.join(", ") || "none"}.`;
+			throw failure;
+		}
+		return { cleanedTaskIds: written, filePaths };
 	}
 
 	/**
@@ -3093,11 +3201,13 @@ export class Core {
 	): Promise<TaskEditResult> {
 		const resolvedDraft = await this.fs.resolveDraftReference(taskId);
 		if (resolvedDraft) {
+			if (options.expectedImpact !== undefined) throw new Error("Expected a task to demote, but found a draft.");
 			const requestedStatus = input.status?.trim();
 			const wantsDraft = requestedStatus?.toLowerCase() === "draft";
 			if (requestedStatus && !wantsDraft) {
 				return {
 					task: await this.promoteDraftWithUpdates(resolvedDraft, input, autoCommit),
+					oldId: resolvedDraft.canonicalId,
 					cleanedTaskIds: [],
 				};
 			}
@@ -3111,6 +3221,22 @@ export class Core {
 		}
 
 		return { task: await this.updateTaskFromInput(taskId, input, autoCommit, options), cleanedTaskIds: [] };
+	}
+
+	/** A failed source removal must not leave the destination available for an accidental second promotion. */
+	private async finishRecordMove(source: string, destination: string) {
+		try {
+			await unlink(source);
+		} catch (error) {
+			try {
+				await unlink(destination);
+			} catch {
+				throw new Error(`Move incomplete. Inspect both ${source} and ${destination} before retrying.`, {
+					cause: error,
+				});
+			}
+			throw error;
+		}
 	}
 
 	private async promoteDraftWithUpdates(
@@ -3170,7 +3296,7 @@ export class Core {
 				const savedPath = await this.fs.saveTask(promotedTask, await Bun.file(current.filePath).text());
 
 				if (draftPath) {
-					await unlink(draftPath);
+					await this.finishRecordMove(draftPath, savedPath);
 				}
 
 				return { promotedTask, savedPath };
@@ -3182,11 +3308,15 @@ export class Core {
 			}
 
 			if (await this.shouldAutoCommit(autoCommit)) {
-				await this.commitWrittenFile(
-					`backlog: Promote draft ${normalizeId(reference.canonicalId, "draft")}`,
-					[reference.filePath],
-					savedPath,
-				);
+				try {
+					await this.commitWrittenFile(
+						`backlog: Promote draft ${normalizeId(reference.canonicalId, "draft")}`,
+						[reference.filePath],
+						savedPath,
+					);
+				} catch (error) {
+					throw new ChangeNotCommittedError(`Promoted ${reference.canonicalId} to ${promotedTask.id}`, error);
+				}
 			}
 
 			return savedTask ?? { ...promotedTask, filePath: savedPath };
@@ -3209,7 +3339,7 @@ export class Core {
 			if (!current) {
 				throw new Error(`Task not found: ${task.id}`);
 			}
-
+			await this.verifyRemoval(task.id, "demote", cleanup, options.expectedImpact);
 			const { mutated } = await this.applyTaskUpdateInput(current, { ...input, status: undefined }, async (status) => {
 				if (status.trim().toLowerCase() === "draft") {
 					return "Draft";
@@ -3245,7 +3375,7 @@ export class Core {
 			);
 
 			if (taskPath) {
-				await unlink(taskPath);
+				await this.finishRecordMove(taskPath, savedPath);
 			}
 
 			// The draft is written and the task file is gone, so anything failing from here reports
@@ -3257,7 +3387,7 @@ export class Core {
 				cleanedTaskIds = written.cleanedTaskIds;
 				cleanedPaths = written.filePaths;
 			} catch (error) {
-				throw markRecordAlreadyMoved(error, "demotionState", "cleanup");
+				throw markRecordAlreadyMoved(error, "demotionState", "cleanup", `Moved ${current.id} to ${demotedDraft.id}`);
 			}
 
 			try {
@@ -3271,10 +3401,17 @@ export class Core {
 					);
 				}
 			} catch (error) {
-				throw markRecordAlreadyMoved(error, "demotionState", "commit");
+				throw markRecordAlreadyMoved(
+					error,
+					"demotionState",
+					"commit",
+					`Moved ${current.id} to ${demotedDraft.id}`,
+					cleanedTaskIds,
+				);
 			}
 
 			return {
+				oldId: task.id,
 				task: (await this.fs.loadDraft(demotedDraft.id)) ?? { ...demotedDraft, filePath: savedPath },
 				cleanedTaskIds,
 			};
@@ -3842,6 +3979,7 @@ export class Core {
 		if (!task) return { success: false, cleanedTaskIds: [] };
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
 		let deletionApplied = false;
+		let cleaned: string[] = [];
 		let failureStep = "finishing the deletion";
 
 		try {
@@ -3851,22 +3989,10 @@ export class Core {
 				// Another process may have deleted the record before these locks were held.
 				const current = await this.loadArchivedTask(task.id, "delete", options);
 				if (!current?.filePath) return { success: false, cleanedTaskIds: [] };
-				// A subtask that was demoted is a draft that still names this task as its parent. Drafts are
-				// read file by file, as the link cleanup reads them: one damaged draft must not hide the rest.
-				const [activeTasks, archivedTasks, drafts] = await Promise.all([
-					this.fs.listTasks(),
-					this.fs.listArchivedTasks(),
-					this.fs.listHealthyDrafts(),
-				]);
-				const subtasks = findDirectSubtasks(current, [...activeTasks, ...archivedTasks, ...drafts]);
-				if (subtasks.length > 0) {
-					throw new TaskHasSubtasksError(
-						current.id,
-						subtasks.map((subtask) => subtask.id),
-					);
-				}
-
+				this.checkDeletionSubtasks(current, cleanup);
+				await this.verifyRemoval(task.id, "delete", cleanup, options.expectedImpact);
 				const written = await this.writeVacatedIdCleanup(cleanup);
+				cleaned = written.cleanedTaskIds;
 				// unlink removes a symlinked task file as a link; the file it points to is left alone.
 				await unlink(current.filePath);
 				// Record the mutation before the content store, commit, or any lock release can fail.
@@ -3886,6 +4012,7 @@ export class Core {
 				return { success: true, cleanedTaskIds: written.cleanedTaskIds };
 			});
 		} catch (error) {
+			if (cleaned.length && error instanceof Error) error.message += `. References updated: ${cleaned.join(", ")}.`;
 			if (!deletionApplied) throw error;
 			if (failureStep === "committing the change") {
 				throw new ChangeNotCommittedError(`Task ${task.id} was deleted`, error);
@@ -4155,18 +4282,22 @@ export class Core {
 		return moved !== null;
 	}
 
-	async promoteDraft(draftId: string, autoCommit?: boolean, force?: boolean): Promise<boolean> {
+	async promoteDraft(
+		draftId: string,
+		autoCommit?: boolean,
+		force?: boolean,
+	): Promise<{ oldId: string; newId: string } | null> {
 		// Whole-file operation: filename binding decides which file is promoted, so resolution
 		// goes through the file resolver and frontmatter equivalence is not required.
 		const sourcePath = await this.fs.resolveDraftFilePath(draftId);
-		if (!sourcePath) return false;
+		if (!sourcePath) return null;
 		const canonicalId = extractDraftIdFromFilename(basename(sourcePath));
-		if (!canonicalId) return false;
+		if (!canonicalId) return null;
 
 		// Hold the draft lock across the read-unlink span so a concurrent edit cannot be omitted
 		// from the promoted task or leave both records on disk. Draft lock first, create lock
 		// second: nothing acquires them in the opposite order, so this cannot deadlock.
-		// "false" means there is no draft to promote: no file, or a file that cannot be read as a
+		// "null" means there is no draft to promote: no file, or a file that cannot be read as a
 		// draft. Every other failure, such as a write that is refused because the new task's path is
 		// taken, reaches the caller with its own message.
 		return await this.fs.withDraftLock({ filePath: sourcePath, canonicalId }, async () => {
@@ -4193,25 +4324,29 @@ export class Core {
 				normalizeAssignee(promotedTask);
 				assertCompletion(promotedTask, promotedStatus, config?.statuses ?? DEFAULT_STATUSES, undefined, force);
 				const savedPath = await this.fs.saveTask(promotedTask, await Bun.file(sourcePath).text());
-				await unlink(sourcePath);
+				await this.finishRecordMove(sourcePath, savedPath);
 
 				const savedTask = await this.fs.loadTask(promotedTask.id);
 				if (this.contentStore && savedTask) {
 					this.contentStore.upsertTask(savedTask);
 				}
 
-				return { previousPath: sourcePath, savedPath };
+				return { previousPath: sourcePath, savedPath, newId: promotedTask.id };
 			});
 
 			if (moved && (await this.shouldAutoCommit(autoCommit))) {
-				await this.commitWrittenFile(
-					`backlog: Promote draft ${normalizeId(draftId, "draft")}`,
-					[moved.previousPath],
-					moved.savedPath,
-				);
+				try {
+					await this.commitWrittenFile(
+						`backlog: Promote draft ${normalizeId(draftId, "draft")}`,
+						[moved.previousPath],
+						moved.savedPath,
+					);
+				} catch (error) {
+					throw new ChangeNotCommittedError(`Promoted ${canonicalId} to ${moved.newId}`, error);
+				}
 			}
 
-			return moved !== null;
+			return moved ? { oldId: canonicalId, newId: moved.newId } : null;
 		});
 	}
 
@@ -4224,22 +4359,21 @@ export class Core {
 		// vacates its task ID, so the dependents are locked and cleaned in the same span.
 		const demotion = {
 			success: false,
-			moved: undefined as { previousPath: string; savedPath: string } | undefined,
+			moved: undefined as { previousPath: string; savedPath: string; newId: string } | undefined,
 			cleanedTaskIds: [] as string[],
 			cleanedPaths: [] as string[],
 		};
 		let result: typeof demotion;
 		try {
 			result = await this.withVacatedIdCleanup(task, task.id, async (cleanup) => {
-				const movedPaths: Array<{ previousPath: string; savedPath: string }> = [];
-				const success = await this.fs.demoteTask(task.id, (previousPath, savedPath) => {
-					movedPaths.push({ previousPath, savedPath });
+				await this.verifyRemoval(task.id, "demote", cleanup, options.expectedImpact);
+				const success = await this.fs.demoteTask(task.id, (previousPath, savedPath, newId) => {
+					demotion.moved = { previousPath, savedPath, newId };
 				});
 				// Record the move before anything that can fail after it. A cleanup write that
 				// throws must still report the demotion as "moved", or a client is told the task
 				// is untouched and retries a demotion that already happened.
 				demotion.success = success;
-				demotion.moved = movedPaths[0];
 				if (success) {
 					this.contentStore?.transitionTask(task.id);
 					try {
@@ -4247,7 +4381,12 @@ export class Core {
 						demotion.cleanedTaskIds = written.cleanedTaskIds;
 						demotion.cleanedPaths = written.filePaths;
 					} catch (error) {
-						throw markRecordAlreadyMoved(error, "demotionState", "cleanup");
+						throw markRecordAlreadyMoved(
+							error,
+							"demotionState",
+							"cleanup",
+							`Moved ${task.id} to ${demotion.moved?.newId ?? "drafts"}`,
+						);
 					}
 				}
 				return demotion;
@@ -4273,11 +4412,21 @@ export class Core {
 					);
 				}
 			} catch (error) {
-				throw markRecordAlreadyMoved(error, "demotionState", "commit");
+				throw markRecordAlreadyMoved(
+					error,
+					"demotionState",
+					"commit",
+					`Moved ${task.id} to ${moved.newId}`,
+					cleanedTaskIds,
+				);
 			}
 		}
 
-		return { success, cleanedTaskIds };
+		return {
+			success,
+			cleanedTaskIds,
+			...(moved ? { newId: moved.newId } : {}),
+		};
 	}
 
 	/**

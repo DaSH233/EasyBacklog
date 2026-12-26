@@ -727,13 +727,17 @@ function AppContent() {
   // too. Report that the same way a created task is confirmed instead of changing files silently.
   // The ID list arrives over the wire, so a response that omits it reports nothing rather than
   // throwing in the middle of the flow that was about to close the dialog.
-  const reportDependencyCleanup = (taskId: string, cleanedTaskIds: string[] | undefined) => {
+  const reportDependencyCleanup = (taskId: string, cleanedTaskIds: string[] | undefined, newId?: string) => {
     const message = formatDependencyCleanupMessage(taskId, cleanedTaskIds ?? []);
-    if (!message) return;
+    if (!message && !newId) return;
     // A second cleanup within the display window must not inherit the first one's expiry, or the
     // pending timeout clears a notice the reader has only just been shown.
     if (dependencyCleanupTimer.current) clearTimeout(dependencyCleanupTimer.current);
-    setDependencyCleanupNotice(t("Removed references to {task} from {tasks}", { task: taskId, tasks: (cleanedTaskIds ?? []).join(", ") }));
+    const details = [
+      newId && `${taskId} → ${newId}`,
+      message && t("Removed references to {task} from {tasks}", { task: taskId, tasks: (cleanedTaskIds ?? []).join(", ") }),
+    ];
+    setDependencyCleanupNotice(details.filter(Boolean).join(" · "));
     dependencyCleanupTimer.current = setTimeout(() => {
       dependencyCleanupTimer.current = null;
       setDependencyCleanupNotice(null);

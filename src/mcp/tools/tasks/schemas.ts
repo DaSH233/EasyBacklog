@@ -54,19 +54,12 @@ export const taskArchiveSchema: JsonSchema = {
 	additionalProperties: false,
 };
 
-/** Delete and restore take the same input as archive: the ID of one task. */
-export const taskDeleteSchema: JsonSchema = taskArchiveSchema;
-export const taskRestoreSchema: JsonSchema = taskArchiveSchema;
-
-export const taskDemoteSchema: JsonSchema = {
-	type: "object",
+export const taskDeleteSchema: JsonSchema = {
+	...taskArchiveSchema,
 	properties: {
-		id: {
-			type: "string",
-			minLength: 1,
-			maxLength: 50,
-		},
+		...taskArchiveSchema.properties,
+		preview: { type: "boolean", description: "Show affected records without deleting." },
+		expectedImpact: { type: "string", description: "Revision of a reviewed deletion preview." },
 	},
-	required: ["id"],
-	additionalProperties: false,
 };
+export const taskRestoreSchema: JsonSchema = taskArchiveSchema;

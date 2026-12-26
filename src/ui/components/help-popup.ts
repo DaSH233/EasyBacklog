@@ -46,6 +46,7 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "←→", desc: "Switch between list and details" },
 	{ key: "Enter", desc: "Focus task details" },
 	{ key: "W", desc: "Ask or answer a task question" },
+	{ key: "D", desc: "Move task to drafts or promote draft" },
 	{ key: "E", desc: "Edit task" },
 	{ key: "A", desc: "Archive task" },
 	{ key: "Y", desc: "Yank (Copy) task ID" },

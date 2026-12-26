@@ -1,4 +1,3 @@
-import type { VacatedTaskResult } from "../../../core/backlog.ts";
 import { findLocalDuplicateTaskIds } from "../../../core/duplicate-task-repair.ts";
 import { TaskCompletionConflict } from "../../../core/task-completion.ts";
 import { loadTaskDetail, loadTaskListItems } from "../../../core/task-detail.ts";
@@ -492,9 +491,12 @@ export class TaskHandlers {
 		return await formatTaskCallResult(await loadTaskDetail(this.core, refreshed), [`Archived task ${task.id}.`]);
 	}
 
-	async deleteTask(args: { id: string }): Promise<CallToolResult> {
+	async deleteTask(args: { id: string; preview?: boolean; expectedImpact?: string }): Promise<CallToolResult> {
+		if (args.preview) return this.previewRemoval(args.id, "delete");
 		const task = await this.loadTaskOrThrow(args.id);
-		const deletion = await runCoreOperation(() => this.core.deleteTask(task.id));
+		const deletion = await runCoreOperation(() =>
+			this.core.deleteTask(task.id, undefined, { expectedImpact: args.expectedImpact }),
+		);
 		if (!deletion.success) {
 			throw new BacklogToolError(taskNotFoundMessage(args.id), "TASK_NOT_FOUND");
 		}
@@ -514,43 +516,33 @@ export class TaskHandlers {
 		return await formatTaskCallResult(await loadTaskDetail(this.core, refreshed), [`Restored task ${task.id}.`]);
 	}
 
-	async demoteTask(args: { id: string }): Promise<CallToolResult> {
-		const task = await this.loadTaskOrThrow(args.id);
-		let demotion: VacatedTaskResult;
-		try {
-			demotion = await this.core.demoteTask(task.id, false);
-		} catch (error) {
-			if (isCreateLockError(error)) {
-				throw new BacklogToolError(error.message, "OPERATION_FAILED");
-			}
-			throw error;
-		}
-		if (!demotion.success) {
-			throw new BacklogToolError(`Failed to demote task: ${args.id}`, "OPERATION_FAILED");
-		}
-
-		const refreshed = (await this.core.getTask(task.id)) ?? task;
-		const cleanupMessage = formatDependencyCleanupMessage(task.id, demotion.cleanedTaskIds);
-		return await formatTaskCallResult(
-			await loadTaskDetail(this.core, refreshed),
-			cleanupMessage ? [`${cleanupMessage}.`] : undefined,
-		);
+	private async previewRemoval(id: string, operation: "demote" | "delete"): Promise<CallToolResult> {
+		const preview = await runCoreOperation(() => this.core.previewTaskRemoval(id, operation));
+		return { content: [{ type: "text", text: JSON.stringify(preview) }] };
 	}
 
 	async editTask(args: TaskEditRequest): Promise<CallToolResult> {
 		try {
+			if (args.preview || args.expectedImpact !== undefined) {
+				if (args.status?.trim().toLowerCase() !== "draft") throw new Error("Removal preview requires status Draft.");
+				if (args.preview) return this.previewRemoval(args.id, "demote");
+			}
 			const rawOrdinal = (args as { ordinal?: unknown }).ordinal;
 			if (rawOrdinal === null) {
 				throw new BacklogToolError("Ordinal must be a non-negative number.", "VALIDATION_ERROR");
 			}
 
 			const updateInput = buildTaskUpdateInput(args);
-			const { task: updatedTask, cleanedTaskIds } = await this.core.editTaskOrDraft(args.id, updateInput);
+			const {
+				task: updatedTask,
+				cleanedTaskIds,
+				oldId,
+			} = await this.core.editTaskOrDraft(args.id, updateInput, undefined, { expectedImpact: args.expectedImpact });
 			const cleanupMessage = formatDependencyCleanupMessage(args.id, cleanedTaskIds);
-			return await formatTaskCallResult(
-				await loadTaskDetail(this.core, updatedTask),
-				cleanupMessage ? [`${cleanupMessage}.`] : undefined,
-			);
+			return await formatTaskCallResult(await loadTaskDetail(this.core, updatedTask), [
+				...(oldId ? [`${oldId} → ${updatedTask.id}`] : []),
+				...(cleanupMessage ? [`${cleanupMessage}.`] : []),
+			]);
 		} catch (error) {
 			if (error instanceof TaskCompletionConflict) throw completionError(error);
 			if (isTaskLockError(error)) {

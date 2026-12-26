@@ -492,6 +492,22 @@ describe("MCP task tools (MVP)", () => {
 		});
 	});
 
+	it("previews task conversions without editing and reports both IDs on success", async () => {
+		const call = async (name: string, args: Record<string, unknown>) =>
+			getText((await mcpServer.testInterface.callTool({ params: { name, arguments: args } })).content);
+		await call("task_create", { title: "Target" });
+		await call("task_create", { title: "Dependent", dependencies: ["task-1"] });
+		const preview = JSON.parse(await call("task_edit", { id: "TASK-1", status: "Draft", preview: true }));
+		expect(preview.affected[0]).toMatchObject({ id: "TASK-2", dependency: true, becomesReady: true });
+		expect(await call("task_edit", { id: "TASK-1", status: "Draft", expectedImpact: preview.revision })).toContain(
+			"TASK-1 → DRAFT-1",
+		);
+		expect(await call("task_edit", { id: "DRAFT-1", status: "To Do" })).toContain("DRAFT-1 → TASK-3");
+		await call("task_archive", { id: "TASK-3" });
+		expect(JSON.parse(await call("task_delete", { id: "TASK-3", preview: true })).operation).toBe("delete");
+		expect((await mcpServer.filesystem.listArchivedTasks()).map((t) => t.id)).toContain("TASK-3");
+	});
+
 	it("deletes an archived task under the same rules as the CLI", async () => {
 		const call = async (name: string, args: Record<string, unknown>) =>
 			await mcpServer.testInterface.callTool({ params: { name, arguments: args } });
@@ -547,7 +563,7 @@ describe("MCP task tools (MVP)", () => {
 			"removes the dependencies and references other tasks and drafts hold to it",
 		);
 		expect(deleteTool?.description).toContain("must have no subtasks, as tasks or as drafts");
-		// One task ID and nothing else: no confirmation argument.
+		// Preview and revision are optional. The target is still a single ID.
 		expect(deleteTool?.inputSchema).toMatchObject({
 			properties: { id: { type: "string" } },
 			required: ["id"],

@@ -14,6 +14,7 @@ interface DraftsListProps {
 const DraftsList: React.FC<DraftsListProps> = ({ onEditTask, onNewDraft, dateFormat }) => {
   const { t } = useTranslation();
   const [drafts, setDrafts] = useState<Task[]>([]);
+  const [promoted, setPromoted] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,7 +58,8 @@ const DraftsList: React.FC<DraftsListProps> = ({ onEditTask, onNewDraft, dateFor
 
   const handlePromoteDraft = async (draftId: string) => {
     try {
-      await apiClient.promoteDraft(draftId);
+      const { newId } = await apiClient.promoteDraft(draftId);
+      setPromoted(`${draftId} → ${newId}`);
       // Reload drafts after successful promotion
       await loadDrafts();
     } catch (err) {
@@ -114,6 +116,7 @@ const DraftsList: React.FC<DraftsListProps> = ({ onEditTask, onNewDraft, dateFor
           </div>
         </div>
 
+        {promoted && <div role="status" className="mb-3 text-sm text-emerald-700 dark:text-emerald-300">{promoted}</div>}
         {drafts.length === 0 ? (
           <div className="text-center py-12">
             <svg className="mx-auto h-12 w-12 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">

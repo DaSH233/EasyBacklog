@@ -25,6 +25,7 @@ import {
 } from "../formatters/task-plain-text.ts";
 import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
+import { formatRemovalPreview } from "../utils/dependency-graph.ts";
 import { collectAvailableLabels } from "../utils/label-filter.ts";
 import {
 	createMilestoneFilterValueResolver,
@@ -37,6 +38,7 @@ import { formatPriorityLabel, getPriorityOptions, normalizePriorityValue } from 
 import { getProjectValues, resolveProjectValues } from "../utils/project-config.ts";
 import { formatReadinessBlockers } from "../utils/readiness.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
+import { withoutVacatedTaskLinks } from "../utils/task-links.ts";
 import { questionsForDisplay } from "../utils/task-questions.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
 import { sectionTasks, sortTasks } from "../utils/task-sorting.ts";
@@ -1512,6 +1514,49 @@ export async function viewTaskEnhanced(
 			showTransientHelp(` {green-fg}Copied ${task.id} to clipboard{/}`);
 		} else {
 			showTransientHelp(" {red-fg}Failed to copy to clipboard{/}");
+		}
+	});
+
+	screen.key(["d", "D"], async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters" || noResultsMessage) return;
+		const task = currentFocus === "detail" ? currentSelectedTask : getCurrentShortcutTask();
+		if (!task) return;
+		if (isReadOnlyTask(task)) return showTransientHelp(formatReadOnlyNotice(task));
+		const returnPane = currentFocus;
+		try {
+			await runWithModalGuard(async () => {
+				const draft = task.filePath && dirname(task.filePath) === (await core.filesystem.getDraftsDir());
+				if (draft) {
+					if (!(await openConfirmPopup({ screen, title: "Promote draft", message: `Promote ${task.id} to a task?` })))
+						return;
+					const result = await core.promoteDraft(task.id);
+					if (!result) throw new Error(`Draft ${task.id} not found.`);
+					removeTaskFromCurrentView(task.id);
+					showTransientHelp(` ${task.id} → ${result.newId}`);
+					return;
+				}
+				const preview = await core.previewTaskRemoval(task.id, "demote");
+				const message = formatRemovalPreview(preview);
+				if (!(await openConfirmPopup({ screen, title: "Move to drafts?", message: blessed.helpers.escape(message) })))
+					return;
+				const result = await core.demoteTask(task.id, undefined, { expectedImpact: preview.revision });
+				if (!result.success) throw new Error(`Task ${task.id} not found.`);
+				const cleaned = new Set(result.cleanedTaskIds);
+				const refreshLinks = (record: Task) =>
+					cleaned.has(record.id) ? (withoutVacatedTaskLinks(record, task.id) ?? record) : record;
+				readinessSnapshot =
+					readinessSnapshot?.filter((other) => !taskIdsEqual(other.id, task.id)).map(refreshLinks) ?? null;
+				allTasks = allTasks.map(refreshLinks);
+				removeTaskFromCurrentView(task.id);
+				showTransientHelp(
+					` ${task.id} → ${result.newId}${result.cleanedTaskIds.length ? ` · Updated ${result.cleanedTaskIds.join(", ")}` : ""}`,
+				);
+			});
+		} catch (error) {
+			showTransientHelp(blessed.helpers.escape(error instanceof Error ? error.message : String(error)), 6000);
+		} finally {
+			if (returnPane === "list") focusTaskList();
+			else focusDetailPane();
 		}
 	});
 

@@ -1250,7 +1250,7 @@ describe("Core", () => {
 			);
 
 			const promoted = await core.promoteDraft(draft.id, true);
-			expect(promoted).toBe(true);
+			expect(promoted).toMatchObject({ newId: expect.any(String) });
 
 			const lastCommit = await core.gitOps.getLastCommitMessage();
 			expect(lastCommit).toContain(`backlog: Promote draft ${draft.id.toUpperCase()}`);

@@ -221,6 +221,19 @@ export interface TaskUpdateInput {
 	rawContent?: string;
 }
 
+export interface TaskRemovalPreview {
+	id: string;
+	operation: "delete" | "demote";
+	revision: string;
+	affected: {
+		id: string;
+		kind: "task" | "archived" | "draft";
+		dependency: boolean;
+		reference: boolean;
+		becomesReady: boolean;
+	}[];
+}
+
 export interface TaskListFilter {
 	needsFeedback?: boolean;
 	/** Matches any of these when several are given, mirroring `excludeStatus`. */

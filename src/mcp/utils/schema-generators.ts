@@ -299,6 +299,8 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 				minLength: 1,
 				maxLength: 50,
 			},
+			preview: { type: "boolean", description: "With status Draft, preview the demotion without applying any edits." },
+			expectedImpact: { type: "string", description: "Revision of a reviewed demotion preview." },
 			force: {
 				type: "boolean",
 				description: "Override unchecked items on completion only with explicit user approval. Never infer approval.",

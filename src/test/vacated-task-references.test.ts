@@ -183,6 +183,50 @@ describe("references to an archived or vacated task ID", () => {
 		expect(await Bun.file(join(core.filesystem.archiveTasksDir, basename(target.filePath ?? ""))).exists()).toBe(true);
 	});
 
+	it("previews exact cleanup and newly ready tasks, then rejects a stale confirmation under lock", async () => {
+		const { task: a } = await core.createTaskFromInput({ title: "A" });
+		const { task: b } = await core.createTaskFromInput({ title: "B", dependencies: [a.id], references: [a.id] });
+		const { task: c } = await core.createTaskFromInput({ title: "C" });
+		const preview = await core.previewTaskRemoval(a.id, "demote");
+		expect(preview.affected).toEqual([
+			{ id: b.id, kind: "task", dependency: true, reference: true, becomesReady: true },
+		]);
+		expect((await core.filesystem.loadTask(b.id))?.dependencies).toEqual([a.id]);
+		expect(await core.filesystem.listDrafts()).toHaveLength(0);
+		const restore = interleaveAtLockAcquisition(async () => {
+			await core.updateTaskFromInput(c.id, { references: [a.id] }, false);
+		});
+		try {
+			await expect(core.demoteTask(a.id, false, { expectedImpact: preview.revision })).rejects.toThrow(/preview/i);
+		} finally {
+			restore();
+		}
+		expect(await core.filesystem.listDrafts()).toHaveLength(0);
+		const next = await core.previewTaskRemoval(a.id, "demote");
+		const result = await core.demoteTask(a.id, false, { expectedImpact: next.revision });
+		expect(result.newId).toBe("DRAFT-1");
+		expect(result.cleanedTaskIds.sort()).toEqual([b.id, c.id]);
+		expect((await core.promoteDraft("DRAFT-1", false))?.newId).toBe("TASK-4");
+	});
+
+	it("distinguishes dependency-only cleanup from removal of a reference", async () => {
+		const { task: a } = await core.createTaskFromInput({ title: "Requirement" });
+		const { task: b } = await core.createTaskFromInput({ title: "Blocked", dependencies: [a.id] });
+		const preview = await core.previewTaskRemoval(a.id, "demote");
+		expect(preview.affected).toEqual([
+			{ id: b.id, kind: "task", dependency: true, reference: false, becomesReady: true },
+		]);
+	});
+	it("previews archived task deletion without deleting or cleaning anything", async () => {
+		const { task: a } = await core.createTaskFromInput({ title: "Archived" });
+		const { task: b } = await core.createTaskFromInput({ title: "Link", references: [a.id] });
+		await core.archiveTask(a.id, false);
+		const preview = await core.previewTaskRemoval(a.id, "delete");
+		expect(preview.affected.map((x) => x.id)).toEqual([b.id]);
+		expect((await core.filesystem.loadTask(b.id))?.references).toEqual([a.id]);
+		expect(await loadArchived(a.id)).toBeDefined();
+	});
+
 	it("does not let a demoted ID rebind an active dependent to the next created task", async () => {
 		const { task: dependent } = await core.createTaskFromInput({ title: "Active dependent" });
 		const { task: target } = await core.createTaskFromInput({ title: "Demote target" });
@@ -454,6 +498,20 @@ describe("references to an archived or vacated task ID", () => {
 
 			expect([await Bun.file(draft.filePath).text(), await Bun.file(twinPath).text()]).toEqual(before);
 		});
+	});
+
+	it("reports both completed and remaining writes if deleting after a partial cleanup fails", async () => {
+		const { task: a } = await core.createTaskFromInput({ title: "Target" });
+		const { task: b } = await core.createTaskFromInput({ title: "First", references: [a.id] });
+		const { task: c } = await core.createTaskFromInput({ title: "Second", references: [a.id] });
+		await core.archiveTask(a.id, false);
+		const saved = core.filesystem.saveTask.bind(core.filesystem);
+		core.filesystem.saveTask = async (task, ...rest) => {
+			if (task.id === c.id) throw new Error("Write interrupted");
+			return saved(task, ...rest);
+		};
+		await expect(core.deleteTask(a.id, false)).rejects.toThrow(`References updated: ${b.id}. Still to check: ${c.id}`);
+		expect(await loadArchived(a.id)).toBeDefined();
 	});
 
 	it("reports a demotion whose cleanup write failed as already moved", async () => {
