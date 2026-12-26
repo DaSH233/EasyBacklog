@@ -517,7 +517,16 @@ export class GenericList<T extends GenericListItem> implements GenericListContro
 
 	public destroy(): void {
 		if (this.listBox) {
+			const screen = this.getScreen() as
+				| (ScreenInterface & {
+						clickable?: { destroyed?: boolean }[];
+						keyable?: { destroyed?: boolean }[];
+				  })
+				| undefined;
 			this.listBox.destroy();
+			// In blessed 1.x detaching the list deregisters the root only. Live rows are children.
+			if (screen?.clickable) screen.clickable = screen.clickable.filter((target) => !target.destroyed);
+			if (screen?.keyable) screen.keyable = screen.keyable.filter((target) => !target.destroyed);
 		}
 		if (this.screen) {
 			this.screen.destroy();

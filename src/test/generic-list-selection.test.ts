@@ -26,6 +26,22 @@ function withTtyScreen(run: (screen: ScreenInterface) => void): void {
 }
 
 describe("GenericList selection rendering", () => {
+	it("releases mouse and keyboard targets on every live replacement", () => {
+		withTtyScreen((screen) => {
+			const targets = screen as ScreenInterface & {
+				clickable: { destroyed?: boolean }[];
+				keyable: { destroyed?: boolean }[];
+			};
+			const items = Array.from({ length: 10 }, (_, index) => ({ id: String(index) }));
+			const live = new GenericList({ parent: screen, items });
+			const before = [targets.clickable.length, targets.keyable.length];
+			for (let i = 0; i < 100; i++) new GenericList({ parent: screen, items }).destroy();
+			expect([targets.clickable.length, targets.keyable.length]).toEqual(before);
+			expect([...targets.clickable, ...targets.keyable].some((t) => t.destroyed)).toBe(false);
+			live.destroy();
+		});
+	});
+
 	it("syncs highlighted content when the blessed list selection changes", () => {
 		withTtyScreen((screen) => {
 			const highlighted: number[] = [];
