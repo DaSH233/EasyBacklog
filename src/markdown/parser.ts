@@ -1,10 +1,11 @@
 import type { Document, Milestone, ParsedMarkdown, Task } from "../types/index.ts";
-import { documentDecisionStatus } from "../utils/document-decision.ts";
+import { documentDecisionStatus, parseDecisionSource } from "../utils/document-decision.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getRecordRevision } from "../utils/record-revision.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
 import { taskWithDetails } from "./task-body.ts";
+import { readTaskQuestions } from "./task-questions.ts";
 
 function normalizeDate(value: unknown): string {
 	if (!value) return "";
@@ -80,7 +81,9 @@ export function parseTask(content: string, options: { deferBody?: boolean } = {}
 
 	const priority = normalizePriorityValue(frontmatter.priority ? String(frontmatter.priority) : undefined);
 
+	const questions = readTaskQuestions(rawContent);
 	const summary: Task = {
+		...(questions.length > 0 && { questions }),
 		bodyDeferred: true,
 		revision: getRecordRevision(content),
 		id,
@@ -114,7 +117,11 @@ export function parseTask(content: string, options: { deferBody?: boolean } = {}
 }
 
 export function parseDocument(content: string): Document {
-	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
+	const { frontmatter, content: rawContent } = parseMarkdown(content, [
+		"created_date",
+		"updated_date",
+		"source_question_date",
+	]);
 	const type = String(frontmatter.type || "other") as Document["type"];
 
 	return {
@@ -122,7 +129,12 @@ export function parseDocument(content: string): Document {
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
 		type,
-		...(type === "decision" && { decisionStatus: documentDecisionStatus(type, frontmatter.decision_status) }),
+		...(type === "decision" && {
+			decisionStatus: documentDecisionStatus(type, frontmatter.decision_status),
+			sourceQuestion: parseDecisionSource(frontmatter.source_question, frontmatter.source_question_date),
+			...(typeof frontmatter.superseded_by === "string" &&
+				frontmatter.superseded_by.trim() && { supersededBy: frontmatter.superseded_by.trim() }),
+		}),
 		createdDate: normalizeDate(frontmatter.created_date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
 		rawContent,

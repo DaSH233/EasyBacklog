@@ -113,6 +113,37 @@ describe("BacklogServer search endpoint", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("answers questions with revision protection and refreshes overview and searchable rows", async () => {
+		const detail = await fetchJson<Task>(`/api/task/${baseTask.id}`);
+		const update = (payload: object) =>
+			fetchJson<Task>(`/api/tasks/${baseTask.id}`, { method: "PUT", body: JSON.stringify(payload) });
+		const asked = await update({
+			expectedRevision: detail.revision,
+			askQuestion: { body: "Which timezone?", author: "Alex" },
+		});
+		expect(asked.questions?.[0]).toMatchObject({ body: "Which timezone?", index: 1, author: "Alex" });
+		const overview = () => fetchJson<import("../core/overview.ts").ProjectOverviewData>("/api/overview");
+		const feedback = () => fetchJson<Task[]>("/api/tasks?needsFeedback=true");
+		expect((await feedback()).map((task) => task.id)).toEqual([baseTask.id]);
+		const pending = await overview();
+		expect(pending.questions).toMatchObject([{ id: baseTask.id, body: "Which timezone?", index: 1, more: 0 }]);
+		expect(pending.blocked.map((item) => item.id)).toContain(dependentTask.id);
+		expect(JSON.stringify(pending)).not.toContain("Alpha token");
+		const results = await fetchJson<Array<{ task: Task }>>("/api/search?type=task&query=timezone");
+		expect(results.find((row) => row.task.id === baseTask.id)?.task.rowSummary?.openQuestion?.question.body).toBe(
+			"Which timezone?",
+		);
+		const answerQuestion = { index: 1, body: "Europe/Madrid" };
+		await expect(update({ expectedRevision: detail.revision, answerQuestion })).rejects.toThrow("409");
+		const answered = await update({ expectedRevision: asked.revision, answerQuestion });
+		expect(answered.questions?.[0]?.answer?.body).toBe("Europe/Madrid");
+		expect(answered.status).toBe(baseTask.status);
+		expect((await overview()).questions).toEqual([]);
+		expect(await feedback()).toEqual([]);
+		expect(await fetchJson("/api/search?type=task&needsFeedback=true")).toEqual([]);
+		await expect(update({ answerQuestion })).rejects.toThrow("400");
+	});
+
 	it("lists checklist counts without transferring bodies, even on a body-text match", async () => {
 		const text = `summary-only-token ${"body".repeat(2000)}`;
 		const created = await fetchJson<Task>("/api/tasks", {

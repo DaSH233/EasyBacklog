@@ -4,7 +4,7 @@ import ReferencedBy from "./ReferencedBy";
 import { readContentViewMode, rememberContentViewMode } from "../utils/content-view-mode";
 import { useTranslation } from "../contexts/LanguageContext";
 import {useState, useEffect, memo, useRef, useLayoutEffect} from 'react';
-import {useBlocker, useParams, useNavigate, useSearchParams} from 'react-router-dom';
+import {Link, useBlocker, useParams, useNavigate, useSearchParams} from 'react-router-dom';
 import {apiClient, hasConflictCode, isAmbiguousIdConflict} from '../lib/api';
 import MDEditor from './LocalizedMarkdownEditor';
 import MermaidMarkdown from './MermaidMarkdown';
@@ -91,6 +91,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const [docTitle, setDocTitle] = useState<string>('');
     const [docPath, setDocPath] = useState<string>('');
     const [selectedType, setSelectedType] = useState<DocumentType>();
+    const [selectedReplacement, setSelectedReplacement] = useState<string>();
     const [selectedStatus, setSelectedStatus] = useState<DecisionStatus>();
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
@@ -102,7 +103,12 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const [refreshing, setRefreshing] = useState(false);
     const session = useRef(0);
     useLayoutEffect(() => () => { session.current += 1; }, [id]);
-    const [showSaveSuccess, setShowSaveSuccess] = useState(false);
+    const [savedDocument, setSavedDocument] = useState<Pick<Document, "id" | "title">>();
+    useEffect(() => {
+        if (!savedDocument) return;
+        const timer = window.setTimeout(() => setSavedDocument(undefined), 4000);
+        return () => window.clearTimeout(timer);
+    }, [savedDocument]);
     // An archived document is read-only: it shows the Archived label and neither Edit nor Archive.
     const routeIdentity = id && id !== 'new' ? documentIdKey(id) : null;
     const currentDocument = document && routeIdentity && documentIdKey(document.id) === routeIdentity ? document : null;
@@ -110,13 +116,19 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const originalDocTitle = currentDocument?.title ?? '';
     const originalDocPath = getDocumentDirectory(currentDocument?.path);
     const isArchived = currentDocument?.archived === true;
-    const docType = selectedType ?? currentDocument?.type ?? 'other';
+    const newDecision = isNewDocument && searchParams.get("type") === "decision";
+    const docType = selectedType ?? currentDocument?.type ?? (newDecision ? 'decision' : 'other');
     const content = body ?? documentTemplate(docType, t);
     const decisionStatus = docType === 'decision' ? selectedStatus ?? currentDocument?.decisionStatus ?? 'proposed' : undefined;
+    const replacement = decisionStatus === 'superseded' ? selectedReplacement ?? currentDocument?.supersededBy ?? '' : '';
+    const replacementChanged = replacement !== (currentDocument?.supersededBy ?? '');
+    const decisions = docs.filter(d => d.type === 'decision' && !d.archived && documentIdKey(d.id) !== routeIdentity);
+    const target = replacement && decisions.find(d => documentIdKey(d.id) === documentIdKey(replacement));
+    const replaced = decisionStatus && routeIdentity ? decisions.filter(d => d.supersededBy && documentIdKey(d.supersededBy) === routeIdentity) : [];
     const statusChanged = decisionStatus !== currentDocument?.decisionStatus;
     const hasChanges = isNewDocument ? Boolean(docTitle.trim()) :
         content !== originalContent || docTitle !== originalDocTitle || docPath !== originalDocPath ||
-        docType !== (currentDocument?.type ?? 'other') || statusChanged;
+        docType !== (currentDocument?.type ?? 'other') || statusChanged || replacementChanged;
     const changeType = (type: DocumentType) => {
         setSelectedType(type);
         if (!content.trim()) setContent(undefined);
@@ -125,7 +137,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     // for an archived document: the request can come before or after the record has loaded.
     const isEditing = editRequested && !isArchived && (isNewDocument || !!currentDocument);
     const dirty = isEditing && (isNewDocument
-        ? !!(docTitle || docPath || body !== undefined || docType !== 'other' || decisionStatus)
+        ? !!(docTitle || docPath || body !== undefined || docType !== (newDecision ? 'decision' : 'other') || selectedStatus || replacement)
         : hasChanges);
     const busy = isSaving || refreshing;
     const canSave = hasChanges && !busy && !stale;
@@ -149,6 +161,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         setDocPath(getDocumentDirectory(record.path));
         setSelectedType(undefined);
         setSelectedStatus(undefined);
+        setSelectedReplacement(undefined);
         setStale(false);
         setSaveError(null);
         setError(null);
@@ -162,6 +175,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             setStale(false);
             setSelectedType(undefined);
             setSelectedStatus(undefined);
+            setSelectedReplacement(undefined);
             setSaveError(null);
             setError(null);
             setDocument(null);
@@ -242,23 +256,23 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             const normalizedTitle = docTitle.trim();
             const normalizedPath = docPath.trim();
             const saved = !currentDocument
-                ? await apiClient.createDoc({ title: normalizedTitle, content, path: normalizedPath, type: docType, decisionStatus })
+                ? await apiClient.createDoc({ title: normalizedTitle, content, path: normalizedPath, type: docType, decisionStatus, supersededBy: replacement || undefined })
                 : await apiClient.updateDoc({
                     id: currentDocument.id,
                     expectedRevision: currentDocument.revision,
-                    content: statusChanged && decisionStatus && content === originalContent ? undefined : content,
+                    content: (statusChanged || replacementChanged) && decisionStatus && content === originalContent ? undefined : content,
                     title: normalizedTitle !== originalDocTitle ? normalizedTitle : undefined,
                     path: normalizedPath !== originalDocPath ? normalizedPath : undefined,
                     type: docType !== currentDocument?.type ? docType : undefined,
                     decisionStatus: statusChanged ? decisionStatus : undefined,
+                    supersededBy: decisionStatus === "superseded" && replacementChanged ? replacement : undefined,
                 });
             if (session.current !== request) return;
             applyDocument(saved);
             leavingAfterSave.current = true;
             setEditRequested(false);
             rememberContentViewMode("document", saved.id, "preview");
-            setShowSaveSuccess(true);
-            setTimeout(() => setShowSaveSuccess(false), 4000);
+            setSavedDocument({ id: saved.id, title: saved.title });
             const documentId = saved.id.replace('doc-', '');
             navigate(`/documentation/${documentId}/${sanitizeUrlTitle(saved.title)}`);
             void onRefreshData().catch(err => console.error("Failed to refresh the document list", err));
@@ -279,7 +293,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
 
     const handleCancelEdit = () => {
         if (isNewDocument) {
-            navigate('/documentation');
+            navigate(newDecision ? '/decisions' : '/documentation');
         } else if (currentDocument && mayLeave()) {
             if (stale) return void refreshDocument(true);
             applyDocument(currentDocument);
@@ -349,6 +363,18 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                                                     {DECISION_STATUSES.map(status => <option key={status} value={status}>{t(decisionStatusLabels[status])}</option>)}
                                                 </select>
                                             )}
+                                            {decisionStatus === "superseded" && (
+                                                <label className="flex min-w-0 items-center gap-2">
+                                                    {t("Superseded by")}
+                                                    <select aria-label={t("Superseded by")} value={replacement}
+                                                        onChange={event => setSelectedReplacement(event.target.value)}
+                                                        className="min-w-0 max-w-xs rounded border border-gray-300 bg-white px-2 py-1.5 dark:border-gray-600 dark:bg-gray-800">
+                                                        <option value="">{t("No replacement selected")}</option>
+                                                        {replacement && !target && <option value={replacement}>{replacement}</option>}
+                                                        {decisions.map(d => <option key={d.id} value={d.id}>{d.id} · {d.title}</option>)}
+                                                    </select>
+                                                </label>
+                                            )}
                                             <input
                                                 type="text"
                                                 aria-label={t("Document folder")}
@@ -380,7 +406,20 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                                         </svg>
                                         <span>{t(docType === 'decision' ? "Decision record" : "Documentation")}</span>
                                         {!isEditing && decisionStatus && <DecisionStatusBadge status={decisionStatus} />}
+                                        {!isEditing && decisionStatus && currentDocument && (
+                                            <Link className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+                                                to={`/decisions?history=${encodeURIComponent(currentDocument.id)}`}>{t("Decision history")}</Link>
+                                        )}
+                                        {!isEditing && currentDocument?.sourceQuestion && (
+                                            <span>{t("Source question")} · {currentDocument.sourceQuestion.taskId} Q{currentDocument.sourceQuestion.index}</span>
+                                        )}
                                     </div>
+                                    {!isEditing && replacement && (
+                                        <span>{t("Superseded by")} <Link className="text-blue-600 hover:underline dark:text-blue-400" to={`/documentation/${encodeURIComponent(replacement.replace(/^doc-/i, ''))}`}>{replacement}{target && ` · ${target.title}`}</Link></span>
+                                    )}
+                                    {!isEditing && replaced.map(d => (
+                                        <span key={d.id}>{t("Supersedes")} <Link className="text-blue-600 hover:underline dark:text-blue-400" to={`/documentation/${encodeURIComponent(d.id.replace(/^doc-/i, ''))}`}>{d.id} · {d.title}</Link></span>
+                                    ))}
                                     {document?.path && (
                                         <div className="flex items-center space-x-2">
                                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -487,10 +526,10 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             </div>
 
             {/* Save Success Toast */}
-            {showSaveSuccess && (
+            {savedDocument && documentIdKey(savedDocument.id) === routeIdentity && (
                 <SuccessToast
-                    message={t("Document \"{0}\" saved successfully!", { "0": docTitle })}
-                    onDismiss={() => setShowSaveSuccess(false)}
+                    message={t("Document \"{0}\" saved successfully!", { "0": savedDocument.title })}
+                    onDismiss={() => setSavedDocument(undefined)}
                     icon={
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}

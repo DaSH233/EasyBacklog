@@ -8,6 +8,12 @@ const headings = {
 	decision: ["Background", "Alternatives", "Decision", "Rationale", "Consequences", "Related tasks"],
 } satisfies Record<DocumentType, string[]>;
 
-export function documentTemplate(type: DocumentType, translate: (heading: string) => string = (heading) => heading) {
-	return headings[type].map((heading) => `## ${translate(heading)}`).join("\n\n");
+export function documentTemplate(
+	type: DocumentType,
+	translate: (heading: string) => string = (heading) => heading,
+	sections: Partial<Record<string, string>> = {},
+) {
+	return headings[type]
+		.map((heading) => [`## ${translate(heading)}`, sections[heading]].filter(Boolean).join("\n\n"))
+		.join("\n\n");
 }

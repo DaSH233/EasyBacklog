@@ -50,8 +50,12 @@ Work in short loops:
 2. Run relevant tests or checks.
 3. Record useful progress:
    - `backlog task edit {{TASK_ID:123}} --append-notes "Implemented parser and added tests."`
-4. Add comments for discussion or review questions:
-   - `backlog task edit {{TASK_ID:123}} --comment "Question for review" --comment-author @your-name`
+4. Add comments for discussion or review notes:
+   - `backlog task edit {{TASK_ID:123}} --comment "Ready for review" --comment-author @your-name`
+
+Before changing a shared convention, look for relevant accepted decisions with `backlog decision list --status accepted --search "topic" --plain`. Follow `backlog decision history doc-1 --plain` for older references. If an answer should guide future tasks, use `backlog task promote-answer {{TASK_ID:123}} 1` to propose it. Accept, reject or supersede a decision only when the user has confirmed that choice.
+
+For a question that needs a recorded answer, use `backlog task ask {{TASK_ID:123}} "Which time zone?" --author @your-name`. Check `backlog task list --needs-feedback --plain` and read the task for the question number. Only record a known answer with `backlog task answer {{TASK_ID:123}} 1 "Use UTC."`. Asking does not change task status or grant approval.
 
 Use `backlog task edit {{TASK_ID:123}} --help` before changing unfamiliar fields.
 

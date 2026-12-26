@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { serializeDocument } from "../markdown/serializer.ts";
 import { McpServer } from "../mcp/server.ts";
+import { registerDecisionTools } from "../mcp/tools/decisions.ts";
 import { registerDocumentTools } from "../mcp/tools/documents/index.ts";
 import type { JsonSchema } from "../mcp/validation/validators.ts";
 import { DOCUMENT_TYPE_VALUES } from "../types/index.ts";
@@ -112,6 +113,47 @@ describe("MCP document tools", () => {
 		});
 		expect(getText(updated.content)).toContain("Decision status: rejected");
 		expect(getText(updated.content)).toContain("## Rationale");
+	});
+
+	it("reviews decisions, finds the active choice and promotes task answers through MCP", async () => {
+		registerDecisionTools(mcpServer);
+		const call = async (name: string, args: Record<string, unknown>) =>
+			mcpServer.testInterface.callTool({ params: { name, arguments: args } });
+		const { task } = await mcpServer.createTaskFromInput({ title: "Dates" });
+		await mcpServer.updateTaskFromInput(task.id, { askQuestion: { body: "Zone?" } });
+		expect((await call("task_promote_answer", { id: task.id, number: 1 })).isError).toBe(true);
+		await mcpServer.updateTaskFromInput(task.id, { answerQuestion: { index: 1, body: "UTC" } });
+		expect(getText((await call("task_promote_answer", { id: task.id, number: 1 })).content)).toContain(
+			"Source: TASK-1 Q1",
+		);
+		expect(getText((await call("decision_view", { id: "doc-1" })).content)).toContain("UTC");
+		expect(getText((await call("decision_reject", { id: "doc-1" })).content)).toContain("rejected");
+		expect(getText((await call("decision_create", { title: "Use local time" })).content)).toContain("proposed");
+		expect(getText((await call("decision_accept", { id: "2" })).content)).toContain("accepted");
+		expect((await call("decision_supersede", { id: "1", by: "2" })).isError).toBeFalsy();
+		expect(getText((await call("decision_history", { id: "1" })).content)).toContain(
+			"Current accepted decision: doc-2",
+		);
+		const active = getText((await call("decision_list", { status: "accepted" })).content);
+		expect(active).toContain("Use local time");
+		expect(active).not.toContain("Zone?");
+		expect((await call("decision_supersede", { id: "2" })).isError).toBe(true);
+	});
+
+	it("links a superseded decision through document_update and returns the link in document_view", async () => {
+		for (const title of ["First", "Second"]) {
+			await mcpServer.testInterface.callTool({
+				params: { name: "document_create", arguments: { title, type: "decision" } },
+			});
+		}
+		await mcpServer.testInterface.callTool({
+			params: { name: "document_update", arguments: { id: "doc-1", supersededBy: "doc-2" } },
+		});
+		const record = await mcpServer.testInterface.callTool({
+			params: { name: "document_view", arguments: { id: "doc-1" } },
+		});
+		expect(getText(record.content)).toContain("Superseded by: doc-2");
+		expect(getText(record.content)).toContain("Decision status: superseded");
 	});
 
 	it("exposes supported document type enums", async () => {

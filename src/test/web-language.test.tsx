@@ -4,6 +4,7 @@ import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import type { BacklogConfig, Document as BacklogDocument, Task } from "../types";
+import DecisionsPage from "../web/components/DecisionsPage";
 import DocumentationDetail from "../web/components/DocumentationDetail";
 import Settings from "../web/components/Settings";
 import SideNavigation from "../web/components/SideNavigation";
@@ -259,6 +260,119 @@ describe("Web language preference", () => {
 		expect(editor.value).toBe("");
 		await choose("other");
 		expect(editor.value).toContain("## 摘要");
+	});
+
+	it("filters decisions, opens their history and reviews a proposal without changing the document body", async () => {
+		const container = setup("zh-CN");
+		const proposed: BacklogDocument = {
+			id: "doc-1",
+			title: "导出格式",
+			type: "decision",
+			decisionStatus: "proposed",
+			rawContent: "使用 UTC",
+			createdDate: "2026-02-01",
+			revision: "v1",
+		};
+		const accepted = {
+			...proposed,
+			id: "doc-2",
+			title: "字符编码",
+			rawContent: "UTF-8",
+			decisionStatus: "accepted" as const,
+		};
+		const docs: BacklogDocument[] = [
+			proposed,
+			accepted,
+			{ id: "doc-3", title: "普通文档", type: "guide", rawContent: "UTC", createdDate: proposed.createdDate },
+		];
+		const change = spyOn(apiClient, "changeDecision").mockResolvedValue({ ...proposed, decisionStatus: "accepted" });
+		mocks.push(
+			change,
+			spyOn(apiClient, "decisionHistory").mockResolvedValue({
+				id: accepted.id,
+				history: [
+					{
+						...accepted,
+						updatedDate: undefined,
+						archived: undefined,
+						sourceQuestion: undefined,
+						supersededBy: undefined,
+					},
+				],
+				tasks: [],
+				missing: undefined,
+				current: accepted.id,
+			}),
+		);
+		const router = createMemoryRouter(
+			[
+				{
+					path: "/decisions",
+					element: <DecisionsPage docs={docs} isLoading={false} dataVersion={1} onRefresh={async () => {}} />,
+				},
+			],
+			{ initialEntries: ["/decisions?status=accepted"] },
+		);
+		await render(
+			<ThemeProvider>
+				<RouterProvider router={router} />
+			</ThemeProvider>,
+		);
+		const button = (text: string) =>
+			Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.startsWith(text))!;
+		expect(container.querySelector('a[href="/documentation/new?type=decision"]')).toBeTruthy();
+		expect(button("已接受").getAttribute("aria-pressed")).toBe("true");
+		expect(container.querySelectorAll("article")).toHaveLength(1);
+		await act(async () => button("决策演进").click());
+		expect(container.querySelector("aside")?.textContent).toContain("当前有效");
+		expect(router.state.location.search).toContain("history=doc-2");
+		await act(async () => button("全部决策").click());
+		await act(async () =>
+			setNativeInputValue(container.querySelector<HTMLInputElement>('input[type="search"]')!, "utc"),
+		);
+		expect(button("全部决策").textContent).toContain("1");
+		expect(container.querySelector("article")?.textContent).toContain("导出格式");
+		await act(async () => button("接受").click());
+		expect(change).toHaveBeenCalledWith(proposed, "accept", undefined);
+		expect(container.querySelector('[role="status"]')?.textContent).toContain("已接受");
+	});
+
+	it("links a superseded decision to its replacement in both directions", async () => {
+		const container = setup("zh-CN");
+		const docs: BacklogDocument[] = [
+			{
+				id: "doc-1",
+				title: "旧方案",
+				type: "decision",
+				decisionStatus: "superseded",
+				supersededBy: "doc-2",
+				rawContent: "原文",
+				createdDate: "2026-01-01",
+			},
+			{
+				id: "doc-2",
+				title: "新方案",
+				type: "decision",
+				decisionStatus: "accepted",
+				rawContent: "新版",
+				createdDate: "2026-02-01",
+			},
+		];
+		mocks.push(spyOn(apiClient, "fetchDoc").mockImplementation(async (id) => docs.find((doc) => doc.id === id)!));
+		const router = createMemoryRouter(
+			[{ path: "/documentation/:id", element: <DocumentationDetail docs={docs} onRefreshData={async () => {}} /> }],
+			{ initialEntries: ["/documentation/1"] },
+		);
+		await render(
+			<ThemeProvider>
+				<RouterProvider router={router} />
+			</ThemeProvider>,
+		);
+		const target = container.querySelector<HTMLAnchorElement>('a[href="/documentation/2"]')!;
+		expect(target.textContent).toContain("新方案");
+		await act(async () => target.click());
+		expect(container.querySelector('a[href="/documentation/1"]')?.textContent).toContain("旧方案");
+		expect(container.textContent).toContain("取代了");
 	});
 
 	it("retains local text and stops a save when a new document revision arrives in the sidebar", async () => {

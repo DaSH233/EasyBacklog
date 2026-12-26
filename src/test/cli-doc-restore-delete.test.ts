@@ -243,6 +243,24 @@ describe("backlog doc delete", () => {
 		expect(created.stdout).toContain("Created document doc-5\n");
 	});
 
+	it("does not reassign a deleted decision's number while an older decision still points to it", async () => {
+		const core = new Core(TEST_DIR);
+		const older = await core.createDocumentFromInput({ title: "Old", type: "decision" });
+		const newer = await core.createDocumentFromInput({ title: "New", type: "decision" });
+		await core.updateDocumentFromInput({ id: older.id, supersededBy: newer.id });
+		await core.archiveDocument(older.id);
+		await core.archiveDocument(newer.id);
+		await core.deleteDocument(newer.id);
+		const unrelated = await core.createDocumentFromInput({ title: "Unrelated" });
+		expect(unrelated.id).toBe("doc-3");
+		await core.archiveDocument(unrelated.id);
+		await core.deleteDocument(unrelated.id);
+		await core.restoreDocument(older.id);
+		expect((await core.getDocument(older.id))?.supersededBy).toBe(newer.id);
+		await core.updateDocumentFromInput({ id: older.id, supersededBy: "" });
+		expect((await core.createDocumentFromInput({ title: "Free number" })).id).toBe(newer.id);
+	});
+
 	it("keeps the number reserved while another file of this checkout still claims it", async () => {
 		await createDocument("One");
 		await createArchivedDocument("Two");

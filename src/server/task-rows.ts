@@ -1,9 +1,12 @@
 import { taskAcceptanceCriteria } from "../markdown/task-body.ts";
 import type { Task } from "../types/index.ts";
 import { getAcceptanceCriteriaProgressCounts } from "../utils/checklist-progress.ts";
+import { decisionReferenceKey } from "../utils/document-decision.ts";
+import { newestOpenQuestion } from "../utils/task-questions.ts";
 
 /** Only the detail endpoint supplies editable Markdown and revision data. */
 export function taskRow(task: Task): Task {
+	const decisionReferences = task.references?.filter(decisionReferenceKey);
 	return {
 		id: task.id,
 		title: task.title,
@@ -25,6 +28,8 @@ export function taskRow(task: Task): Task {
 		branch: task.branch,
 		source: task.source,
 		rowSummary: {
+			...(decisionReferences?.length && { decisionReferences }),
+			openQuestion: newestOpenQuestion(task),
 			acceptance: getAcceptanceCriteriaProgressCounts({ acceptanceCriteriaItems: taskAcceptanceCriteria(task) }),
 		},
 	};

@@ -23,6 +23,7 @@ import { matchesProjectFilter } from "./project-config.ts";
 import { normalizeStatusSet, statusMatchesSet } from "./status-filter.ts";
 import { taskIdsEqual } from "./task-id.ts";
 import { createTaskIdSearchVariants } from "./task-id-search.ts";
+import { needsFeedback } from "./task-questions.ts";
 import { matchesTaskTypeFilter } from "./task-type-config.ts";
 
 /** The task fields the shared Fuse configuration indexes. */
@@ -36,6 +37,7 @@ export interface TaskSearchFields {
 }
 
 export interface TaskFilterOptions {
+	needsFeedback?: boolean;
 	query?: string;
 	status?: string | string[];
 	excludeStatus?: string | string[];
@@ -75,6 +77,10 @@ export function buildTaskSearchBodyText(record: Task): string {
 	if (task.implementationNotes) parts.push(task.implementationNotes);
 	if (Array.isArray(task.comments) && task.comments.length > 0) {
 		parts.push(task.comments.map((comment) => comment.body).join("\n\n"));
+	}
+	for (const question of task.questions ?? []) {
+		parts.push(question.body);
+		if (question.answer) parts.push(question.answer.body);
 	}
 	if (task.labels?.length) parts.push(task.labels.join("\n"));
 	if (task.assignee?.length) parts.push(task.assignee.join("\n"));
@@ -128,6 +134,8 @@ function toLowerList(value: string | string[] | undefined): string[] {
  */
 export function createTaskFilterMatcher(options: TaskFilterOptions, corpus: Task[] = []): (task: Task) => boolean {
 	const checks: Array<(task: Task) => boolean> = [];
+
+	if (options.needsFeedback) checks.push(needsFeedback);
 
 	const wantedStatuses = normalizeStatusSet(options.status);
 	if (wantedStatuses.size > 0) {

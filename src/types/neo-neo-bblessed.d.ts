@@ -1,4 +1,5 @@
 declare module "neo-neo-bblessed" {
+	export const helpers: { escape(text: string): string };
 	export interface ProgramInterface {
 		destroy(): void;
 		/** True while the terminal is reporting mouse events to the program. */

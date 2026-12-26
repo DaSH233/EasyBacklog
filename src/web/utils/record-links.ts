@@ -1,5 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Task } from "../../types/index.ts";
+import { decisionReferenceKey } from "../../utils/document-decision.ts";
 import { documentIdKey } from "../../utils/document-id.ts";
 import { buildTaskIdIndex } from "./task-id-links.ts";
 
@@ -75,11 +76,15 @@ export function createRecordLinkPlugin(index: RecordLinkIndex) {
 		});
 }
 
-/** Derived only from displayed Markdown fields; never writes records or scans frontmatter. */
+/** Resolve explicit decision references even for summary rows that omit Markdown. */
 export function buildRecordBacklinks(tasks: Task[]): Map<string, Task[]> {
 	const backlinks = new Map<string, Task[]>();
 	for (const task of buildTaskIdIndex(tasks).values()) {
 		const keys = new Set<string>();
+		for (const ref of task.rowSummary?.decisionReferences ?? task.references ?? []) {
+			const key = decisionReferenceKey(ref);
+			if (key) keys.add(key);
+		}
 		const bodies = [
 			task.description,
 			task.implementationPlan,

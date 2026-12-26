@@ -41,6 +41,8 @@ import { parseBrowserLoadingState } from '../utils/browser-loading-state';
 // Keep Markdown rendering and editing out of the initial board bundle.
 const ArchivePage = lazy(() => import('./components/ArchivePage'));
 const DocumentationDetail = lazy(() => import('./components/DocumentationDetail'));
+const DecisionsPage = lazy(() => import("./components/DecisionsPage"));
+const ProjectOverview = lazy(() => import("./components/ProjectOverview"));
 const TaskDetailsModal = lazy(() => import('./components/TaskDetailsModal'));
 
 type TaskRouteNavigationState = {
@@ -164,6 +166,10 @@ function AppContent() {
   const protocolOnlyLoadingRef = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
+  // The previous home was the board, including bookmarked filters and highlighted tasks.
+  const homeParams = new URLSearchParams(location.search);
+  const legacyBoardLink = location.pathname === "/" && ["highlight", "lane", "milestone", "assignee", "label", "labels", "priority", "type", "project"]
+    .some(key => homeParams.has(key));
   const tasksRouteWithTitle = useMatch('/tasks/:id/:title');
   const tasksRoute = useMatch('/tasks/:id');
   const boardRouteWithTitle = useMatch('/board/:id/:title');
@@ -841,7 +847,15 @@ function AppContent() {
           >
             <Route
               index
-              element={<Navigate to={{ pathname: '/board', search: location.search }} replace state={location.state} />}
+              element={legacyBoardLink
+                ? <Navigate to={{ pathname: '/board', search: location.search }} replace state={location.state} />
+                : <ProjectOverview
+                    dataVersion={dataVersion}
+                    isLoading={isLoading}
+                    dateFormat={config?.dateFormat}
+                    onOpen={(id, isDraft) => openDetailModal(id, { isDraft })}
+                    onNewTask={handleNewTask}
+                  />}
             />
             <Route path="board" element={boardPage} />
             <Route path="board/:id" element={boardPage} />
@@ -885,6 +899,7 @@ function AppContent() {
             }
           />
             <Route path="drafts" element={<DraftsList onEditTask={openDraftModal} onNewDraft={handleNewDraft} dateFormat={config?.dateFormat} />} />
+            <Route path="decisions" element={<DecisionsPage docs={docs} isLoading={isLoading} dateFormat={config?.dateFormat} onRefresh={refreshData} dataVersion={dataVersion} />} />
             <Route path="documentation" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
             <Route path="documentation/:id" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
             <Route path="documentation/:id/:title" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
@@ -923,6 +938,7 @@ function AppContent() {
         onDependencyCleanup={reportDependencyCleanup}
         availableStatuses={isDraftMode ? ['Draft', ...statuses] : statuses}
         availableTasks={tasks}
+        decisions={docs.filter(doc => doc.type === "decision" && !doc.archived)}
         onNavigateToTask={handleEditTask}
         availableMilestones={milestones}
         availablePriorities={config?.priorities}

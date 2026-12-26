@@ -11,9 +11,11 @@ import {
 	TaskDeletionAppliedError,
 } from "../core/backlog.ts";
 import type { ContentStore } from "../core/content-store.ts";
+import { changeDecision, type DecisionAction, decisionActions, decisionHistory } from "../core/decisions.ts";
 import { initializeProject } from "../core/init.ts";
 import { MilestoneOperationError, MilestoneOperations } from "../core/milestone-operations.ts";
 import { buildMilestoneMatchKeys, keySetsIntersect } from "../core/milestones.ts";
+import { loadProjectOverview } from "../core/overview.ts";
 import type { SearchService } from "../core/search-service.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
@@ -21,6 +23,7 @@ import { isCreateLockError, isTaskLockError } from "../file-system/operations.ts
 import {
 	DOCUMENT_TYPE_VALUES,
 	type Document,
+	type SearchFilters,
 	type SearchPriorityFilter,
 	type SearchResultType,
 	type Task,
@@ -171,6 +174,7 @@ function isDocumentValidationError(error: Error): boolean {
 	return (
 		error instanceof DocumentPayloadValidationError ||
 		error.message.startsWith("Decision status ") ||
+		error.message.startsWith("Replacement decision ") ||
 		error.message.startsWith("Document type ") ||
 		error.message.startsWith("Document path ") ||
 		error.message === "Title is required to create a document." ||
@@ -273,6 +277,8 @@ export async function findNextAvailablePort(startPort: number, maxPort = MAX_POR
 
 function failedDocumentRead(error: unknown): Response {
 	if (isAmbiguousIdError(error)) return Response.json({ error: error.message }, { status: 409 });
+	if (error instanceof Error && error.message.startsWith("Decision not found:"))
+		return Response.json({ error: error.message }, { status: 404 });
 	console.error("Error reading documentation:", error);
 	return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
 }
@@ -447,6 +453,7 @@ export class BacklogServer {
 					"/board/*": spaIndexHtml,
 					"/milestones": spaIndexHtml,
 					"/drafts": spaIndexHtml,
+					"/decisions": spaIndexHtml,
 					"/documentation": spaIndexHtml,
 					"/documentation/*": spaIndexHtml,
 					"/archive": spaIndexHtml,
@@ -516,6 +523,22 @@ export class BacklogServer {
 						GET: async () => await this.handleGetConfig(),
 						PUT: async (req: Request) => await this.handleUpdateConfig(req),
 					},
+					"/api/tasks/:id/promote-answer": {
+						POST: async (req: Request & { params: { id: string } }) => this.handleDecisionRequest(req, req.params.id),
+					},
+					"/api/decisions/:id/history": {
+						GET: async (req: Request & { params: { id: string } }) => {
+							try {
+								return Response.json(await decisionHistory(this.core, req.params.id));
+							} catch (error) {
+								return failedDocumentRead(error);
+							}
+						},
+					},
+					"/api/decisions/:id/:action": {
+						POST: async (req: Request & { params: { id: string; action: DecisionAction } }) =>
+							this.handleDecisionRequest(req, req.params.id, req.params.action),
+					},
 					"/api/docs": {
 						GET: async () => await this.handleListDocs(),
 						POST: async (req: Request) => await this.handleCreateDoc(req),
@@ -571,6 +594,17 @@ export class BacklogServer {
 					},
 					"/api/version": {
 						GET: async () => await this.handleGetVersion(),
+					},
+					"/api/overview": {
+						GET: async () => {
+							try {
+								await this.ensureServicesReady();
+								return Response.json(await loadProjectOverview(this.core));
+							} catch (error) {
+								console.error("Error loading project overview:", error);
+								return Response.json({ error: "Failed to load project overview" }, { status: 500 });
+							}
+						},
 					},
 					"/api/statistics": {
 						GET: async () => await this.handleGetStatistics(),
@@ -868,6 +902,7 @@ export class BacklogServer {
 		// Use Core.queryTasks which handles all filtering and cross-branch logic
 		const tasks = await this.core.queryTasks({
 			filters: {
+				needsFeedback: url.searchParams.get("needsFeedback") === "true",
 				status,
 				excludeStatus,
 				assignee,
@@ -939,15 +974,8 @@ export class BacklogServer {
 				types = normalizedTypes;
 			}
 
-			const filters: {
-				status?: string | string[];
-				excludeStatus?: string | string[];
-				priority?: SearchPriorityFilter | SearchPriorityFilter[];
-				project?: string | string[];
-				assignee?: string | string[];
-				labels?: string | string[];
-				modifiedFiles?: string | string[];
-			} = {};
+			const filters: SearchFilters = {};
+			if (url.searchParams.get("needsFeedback") === "true") filters.needsFeedback = true;
 
 			if (statusParams.length === 1) {
 				filters.status = statusParams[0];
@@ -1287,6 +1315,11 @@ export class BacklogServer {
 			updateInput.implementationNotes = updates.implementationNotes;
 		}
 
+		if (isDraftId(taskId) && ("askQuestion" in updates || "answerQuestion" in updates)) {
+			return Response.json({ error: "Questions are available on tasks after draft promotion." }, { status: 400 });
+		}
+		if (updates.askQuestion !== undefined) updateInput.askQuestion = updates.askQuestion;
+		if (updates.answerQuestion !== undefined) updateInput.answerQuestion = updates.answerQuestion;
 		if ("commentsAppend" in updates && Array.isArray(updates.commentsAppend)) {
 			const author =
 				typeof updates.commentAuthor === "string" && updates.commentAuthor.trim().length > 0
@@ -1549,6 +1582,50 @@ export class BacklogServer {
 		return Response.json(statuses);
 	}
 
+	private async handleDecisionRequest(req: Request, id: string, action?: DecisionAction): Promise<Response> {
+		if (action && !decisionActions.includes(action)) return new Response(null, { status: 404 });
+		try {
+			const body = await req.json();
+			if (!body || typeof body !== "object" || Array.isArray(body))
+				throw new RecordRefusedError("Invalid request payload");
+			if (
+				body.expectedRevision !== undefined &&
+				(typeof body.expectedRevision !== "string" || !body.expectedRevision)
+			) {
+				throw new RecordRefusedError("expectedRevision must be a non-empty string.");
+			}
+			if (!action && isDraftId(id)) throw new RecordRefusedError("Only answers on active tasks can become decisions.");
+			const doc = action
+				? await changeDecision(this.core, id, action, body.by, body.expectedRevision)
+				: await this.core.promoteTaskAnswer(id, body.number, body);
+			return Response.json(doc);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (error instanceof RecordChangedError)
+				return Response.json({ error: message, code: action ? "DOCUMENT_CHANGED" : "TASK_CHANGED" }, { status: 409 });
+			if (
+				isAmbiguousIdError(error) ||
+				isAmbiguousTaskIdError(error) ||
+				isTaskLockError(error) ||
+				isCreateLockError(error)
+			)
+				return Response.json({ error: message }, { status: 409 });
+			if (message.startsWith("Decision not found:") || message.startsWith("Task not found:"))
+				return Response.json({ error: message }, { status: 404 });
+			return Response.json(
+				{ error: message },
+				{
+					status:
+						error instanceof SyntaxError ||
+						error instanceof RecordRefusedError ||
+						(error instanceof Error && isDocumentValidationError(error))
+							? 400
+							: 500,
+				},
+			);
+		}
+	}
+
 	// Documentation handlers
 	private async handleListDocs(): Promise<Response> {
 		try {
@@ -1560,6 +1637,8 @@ export class BacklogServer {
 				title: doc.title,
 				type: doc.type,
 				decisionStatus: doc.decisionStatus,
+				supersededBy: doc.supersededBy,
+				sourceQuestion: doc.sourceQuestion,
 				revision: doc.revision,
 				path: doc.path,
 				createdDate: doc.createdDate,
@@ -1601,13 +1680,15 @@ export class BacklogServer {
 				title,
 				content: typeof body?.content === "string" ? body.content : undefined,
 				decisionStatus: body?.decisionStatus,
+				supersededBy: body?.supersededBy,
 				type,
 				path,
 				tags,
 			});
 			return Response.json({ success: true, ...document }, { status: 201 });
 		} catch (error) {
-			if (isTaskLockError(error))
+			if (isAmbiguousIdError(error)) return Response.json({ error: error.message }, { status: 409 });
+			if (isTaskLockError(error) || isCreateLockError(error))
 				return Response.json({ error: error.message, code: "DOCUMENT_BUSY" }, { status: 409 });
 			if (error instanceof SyntaxError) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
@@ -1629,7 +1710,10 @@ export class BacklogServer {
 			const type = parseDocumentType(body?.type);
 			const tags = parseDocumentTags(body?.tags);
 
-			if (content === undefined && (body?.content !== undefined || body?.decisionStatus === undefined)) {
+			if (
+				content === undefined &&
+				(body?.content !== undefined || (body?.decisionStatus === undefined && body?.supersededBy === undefined))
+			) {
 				return Response.json({ error: "Document content is required" }, { status: 400 });
 			}
 
@@ -1653,6 +1737,7 @@ export class BacklogServer {
 				expectedRevision: body.expectedRevision,
 				content,
 				decisionStatus: body?.decisionStatus,
+				supersededBy: body?.supersededBy,
 				...(normalizedTitle && { title: normalizedTitle }),
 				...(path !== undefined && { path }),
 				...(type !== undefined && { type }),
@@ -1660,7 +1745,7 @@ export class BacklogServer {
 			});
 			return Response.json({ success: true, ...document });
 		} catch (error) {
-			if (isTaskLockError(error))
+			if (isTaskLockError(error) || isCreateLockError(error))
 				return Response.json({ error: error.message, code: "DOCUMENT_BUSY" }, { status: 409 });
 			if (error instanceof RecordChangedError)
 				return Response.json({ error: error.message, code: "DOCUMENT_CHANGED" }, { status: 409 });

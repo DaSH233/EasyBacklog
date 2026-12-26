@@ -361,6 +361,21 @@ class FakeResizeObserver {
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
 const resolveMockResponse = async (url: URL): Promise<Response> => {
+		if (url.pathname === "/api/overview") {
+			return json({
+				statuses: [{ status: "To Do", count: tasks.length }],
+				total: tasks.length,
+				done: 0,
+				branch: "test",
+				questions: [{ ...tasks[0], index: 3, body: "Which timezone?", more: 1 }],
+				upNext: tasks,
+				inProgress: [],
+				blocked: [],
+				recentlyCompleted: [],
+				proposed: [{ id: "doc-7", title: "Use UTC" }],
+				drafts: [],
+			});
+		}
 		if (url.pathname === "/api/status") {
 			return json({ initialized: true, projectPath: "/tmp/project" });
 		}
@@ -476,6 +491,7 @@ const renderApp = async (
 	const operation = new FetchOperation(`render ${path}`, [
 		expectFetch("initial status", "/api/status"),
 		expectFetch("initial search", "/api/search"),
+		...(pathname === "/" && !requestedUrl.search ? [expectFetch("home overview", "/api/overview")] : []),
 		...(options.manualDuplicatePlan
 			? [expectFetch("initial duplicate plan", "/api/tasks/duplicates", { manual: true })]
 			: []),
@@ -505,6 +521,7 @@ const renderApp = async (
 		await options.afterInitialStatus(container as HTMLElement);
 	}
 	await act(async () => operation.settle("initial search"));
+	if (pathname === "/" && !requestedUrl.search) await act(async () => operation.settle("home overview"));
 	if (controlledTimer) {
 		await act(async () => controlledTimer.advance());
 		controlledTimer.restore();
@@ -923,8 +940,26 @@ describe("task detail routes", () => {
 		expect(visibleTaskTitles.slice(0, 2)).toEqual([siblingTask.title, sourceTask.title]);
 	});
 
-	it("uses the canonical board route for task clicks and browser Back", async () => {
+	it("opens the project overview at the root and opens the selected task without leaving home", async () => {
 		const container = await renderApp("/");
+		expect(window.location.pathname).toBe("/");
+		expect(container.querySelector("main h2")?.textContent).toBe("Project overview");
+		expect(container.querySelector("main a[href='/documentation/7']")?.textContent).toContain("Use UTC");
+		expect(container.querySelector("main a[href='/tasks?needsFeedback=true']")).toBeTruthy();
+		const question = Array.from(container.querySelectorAll("main button")).find((element) =>
+			element.textContent?.includes("Which timezone?"),
+		);
+		expect(question).toBeTruthy();
+		await act(async () => {
+			await import("../web/components/TaskDetailsModal");
+		});
+		await click(question as HTMLElement, [expectFetch("open question", "/api/task/BACK-101")]);
+		expect(window.location.pathname).toBe("/");
+		expect(container.querySelector("[role='dialog']")?.textContent).toContain(tasks[0]?.title ?? "");
+	});
+
+	it("uses the canonical board route for task clicks and browser Back", async () => {
+		const container = await renderApp("/board");
 		assertState(() => container.textContent?.includes(tasks[0]?.title ?? "") ?? false, "board task");
 		expect(window.location.pathname).toBe("/board");
 		const boardLink = Array.from(container.querySelectorAll("a")).find(

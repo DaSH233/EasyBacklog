@@ -48,7 +48,9 @@ Keep only durable decisions, blockers, verification evidence, and next steps nee
 - If feedback requires changes, revise the plan first via `task_edit` (planSet or planAppend fields)
 - Work in short loops: implement, run the relevant tests, and record progress. Do not check acceptance criteria, write the final summary, or move the task to the configured final status from this guide alone; first follow the Task Finalization Guide and verify each acceptance criterion with objective evidence.
 - Log progress with `task_edit` (notesAppend field) to document decisions, blockers, or learnings
-- Use `task_edit` (`commentsAppend` with optional `commentAuthor`) for task discussion, review questions, or handoff notes that are not part of the execution log
+- Before changing a shared convention, search `decision_list` with `status: "accepted"` and a relevant `search` term. Check `decision_history` for older references. Use `task_promote_answer` with `id` and `number` to propose a reusable answer. Accept, reject or supersede a decision only when the user has confirmed that choice.
+- Use `task_ask` with `id`, `body` and optional `author` for questions needing a recorded answer. Use `task_list` with `needsFeedback: true` and `task_view` to find the number. Use `task_answer` with `id`, `number`, `body` and optional `author` for a known answer. A question does not change task status or grant approval.
+- Use `task_edit` (`commentsAppend` with optional `commentAuthor`) for task discussion, review notes, or handoff notes that are not part of the execution log
 - Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters
 - Keep task status aligned with reality via `task_edit`
 

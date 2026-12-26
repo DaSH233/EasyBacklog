@@ -1,4 +1,5 @@
 import type { Core } from "../core/backlog.ts";
+import { loadProjectOverview } from "../core/overview.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { createLoadingScreen } from "../ui/loading.ts";
 import { renderOverviewTui } from "../ui/overview-tui.ts";
@@ -43,4 +44,24 @@ export async function runOverviewCommand(core: Core): Promise<void> {
 		loadingScreen?.close();
 		throw error;
 	}
+}
+
+export async function printProjectOverview(core: Core): Promise<void> {
+	const data = await loadProjectOverview(core);
+	console.log(`Project overview${data.branch ? ` · ${data.branch}` : ""}`);
+	console.log(data.statuses.map(({ status, count }) => `${status} (${count})`).join(" · "));
+	const section = (name: string, rows: { id: string; title: string }[]) => {
+		console.log(`\n${name} (${rows.length})`);
+		for (const row of rows) console.log(`  ${row.id} - ${row.title}`);
+	};
+	section(
+		"Needs feedback",
+		data.questions.map((q) => ({ ...q, title: `${q.title} · Q${q.index} ${q.body}${q.more ? ` (+${q.more})` : ""}` })),
+	);
+	section("In progress", data.inProgress);
+	section("Up next", data.upNext);
+	section("Blocked", data.blocked);
+	section("Proposed decisions", data.proposed);
+	section("Drafts", data.drafts);
+	section("Recently completed", data.recentlyCompleted);
 }

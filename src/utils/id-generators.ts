@@ -1,6 +1,8 @@
 import { basename } from "node:path";
 import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import type { Core } from "../index.ts";
+import { decisionReferenceKey } from "./document-decision.ts";
+import { documentIdKey } from "./document-id.ts";
 import { extractIdFromFilename, generateNextId } from "./prefix-config.ts";
 
 /**
@@ -88,6 +90,31 @@ export async function generateNextDocId(core: Core): Promise<string> {
 	}
 
 	allIds.push(...occupiedLocalIds(docs, unreadableFiles, "doc"));
+	// An archived or active decision may outlive its replacement. Never redirect
+	// its historical link to a newly created document reusing the same number.
+	for (const doc of docs) {
+		const replacement = doc.supersededBy && documentIdKey(doc.supersededBy);
+		if (replacement) allIds.push(replacement);
+	}
 
-	return generateNextId(allIds, "doc", config?.zeroPaddedIds).toLowerCase();
+	// An explicit doc-N reference can survive permanent deletion. Skip only
+	// numbers still referenced, so a distant reference cannot jump the sequence.
+	const referenced = new Set<string>();
+	const groups = await Promise.all([
+		core.filesystem.listTasks({ summary: true }),
+		core.filesystem.listArchivedTasks({ summary: true }),
+		core.filesystem.listHealthyDrafts(),
+		core.filesystem.listHealthyDrafts({ archived: true }),
+	]);
+	for (const records of groups) {
+		for (const record of records) {
+			for (const ref of record.references ?? []) {
+				const key = decisionReferenceKey(ref);
+				if (key) referenced.add(key);
+			}
+		}
+	}
+	let next = generateNextId(allIds, "doc", config?.zeroPaddedIds);
+	while (referenced.has(documentIdKey(next) ?? "")) next = generateNextId([next], "doc", config?.zeroPaddedIds);
+	return next.toLowerCase();
 }

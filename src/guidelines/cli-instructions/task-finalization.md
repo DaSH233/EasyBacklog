@@ -9,7 +9,7 @@ Read each guide once per conversation/project/tool version; re-read when any of 
 1. Use the current task snapshot already read in this conversation, accounting for successful edits. If context is missing, another actor may have changed it, or an update failed or has an uncertain outcome, re-read the task with `backlog task view {{TASK_ID:123}} --plain`. Identify evidence for every acceptance criterion and Definition of Done item.
 2. Run relevant tests and checks. For UI or interactive work, exercise the behavior through a browser, DOM script, test runner, or documented manual interaction. Code presence, grep output, and implementation intent are not verification evidence.
 3. Check only proven items with `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1`. Resolve failures before finishing.
-4. Confirm the recorded plan matches the final solution and required documentation/configuration updates are complete. Keep useful decisions and validation results in implementation notes (`--append-notes`); use comments for review questions (`--comment`).
+4. Confirm the recorded plan matches the final solution and required documentation/configuration updates are complete. Keep useful decisions and validation results in implementation notes (`--append-notes`); review outstanding questions and use comments for discussion (`--comment`).
 5. Write a concise `--final-summary` explaining what changed, why, verification results, and relevant risks or follow-ups. Complete any required user review before marking work finished.
 6. Mark verified work Done, or the configured final status: `backlog task edit {{TASK_ID:123}} -s "<terminal status>"`. Check accepted statuses with `backlog task edit --help`.
 

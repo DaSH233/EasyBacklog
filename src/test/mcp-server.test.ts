@@ -387,6 +387,8 @@ describe("McpServer bootstrap", () => {
 			"task_search",
 			"task_edit",
 			"task_view",
+			"task_ask",
+			"task_answer",
 			"task_archive",
 			"task_delete",
 			"task_restore",
@@ -405,9 +407,15 @@ describe("McpServer bootstrap", () => {
 			"document_restore",
 			"document_delete",
 			"document_search",
+			"decision_list",
+			"decision_view",
+			"decision_create",
+			"decision_history",
+			"decision_accept",
+			"decision_reject",
+			"decision_supersede",
+			"task_promote_answer",
 		]);
-		// Decisions are no longer a separate record type.
-		expect(tools.tools.filter((tool) => tool.name.startsWith("decision_"))).toEqual([]);
 
 		const resources = await server.testInterface.listResources();
 		expect(resources.resources.map((r) => r.uri)).toEqual([

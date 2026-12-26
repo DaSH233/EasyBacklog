@@ -21,6 +21,7 @@ import { assertSectionInputHasNoMarkerLines, assertValidChecklistMarks } from ".
 import {
 	type AcceptanceCriterion,
 	type BacklogConfig,
+	type DecisionSource,
 	DOCUMENT_TYPE_VALUES,
 	type Document,
 	type DocumentCreateInput,
@@ -30,6 +31,7 @@ import {
 	isReadOnlyTask,
 	isWorkingCopyTask,
 	type Milestone,
+	type PromoteAnswerInput,
 	type SearchFilters,
 	type Task,
 	type TaskCommentInput,
@@ -38,7 +40,7 @@ import {
 	type TaskUpdateInput,
 } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
-import { documentDecisionStatus } from "../utils/document-decision.ts";
+import { documentDecisionStatus, fromAnswer } from "../utils/document-decision.ts";
 import { documentIdKey, documentNotFoundMessage, findDocumentById, normalizeDocumentId } from "../utils/document-id.ts";
 import { getDocumentSubPathFromRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
 import { documentTemplate } from "../utils/document-template.ts";
@@ -314,6 +316,7 @@ function buildUpdatedDateComparableTask(task: Task): Record<string, unknown> {
 		implementationPlan: task.implementationPlan,
 		implementationNotes: task.implementationNotes,
 		comments: task.comments ?? [],
+		questions: task.questions ?? [],
 		finalSummary: task.finalSummary,
 		acceptanceCriteriaItems: task.acceptanceCriteriaItems ?? [],
 		definitionOfDoneItems: task.definitionOfDoneItems ?? [],
@@ -1308,6 +1311,7 @@ export class Core {
 			const searchService = await this.getSearchService();
 			if (projectChanged() || store !== this.contentStore) continue;
 			const searchFilters: SearchFilters = {};
+			if (filters?.needsFeedback) searchFilters.needsFeedback = true;
 			if (filters?.status) {
 				searchFilters.status = filters.status;
 			}
@@ -2705,6 +2709,34 @@ export class Core {
 				task.implementationNotes = value;
 				mutated = true;
 			}
+		}
+
+		if (input.askQuestion !== undefined || input.answerQuestion !== undefined) {
+			if (input.askQuestion !== undefined && input.answerQuestion !== undefined) {
+				throw new Error("Ask or answer one question at a time.");
+			}
+			const entry = input.askQuestion ?? input.answerQuestion;
+			const body = typeof entry?.body === "string" ? entry.body.replace(/\r\n?/g, "\n").trim() : "";
+			if (!body) throw new Error("A task question or answer cannot be empty.");
+			if (entry?.author !== undefined && typeof entry.author !== "string") throw new Error("The author must be text.");
+			const author = entry?.author?.replace(/\s+/g, " ").trim();
+			// The question timestamp is part of a decision's source identity. A
+			// released task ID and Q1 can both be reused within the same minute.
+			const message = { body, createdDate: new Date().toISOString(), ...(author && { author }) };
+			const questions = task.questions ?? [];
+			if (input.answerQuestion !== undefined) {
+				const { index } = input.answerQuestion;
+				if (!Number.isSafeInteger(index) || index < 1) throw new Error("Question number must be a positive integer.");
+				const question = questions.find((q) => q.index === index);
+				if (!question) throw new Error(`Question Q${index} not found on ${task.id}.`);
+				if (question.answer) throw new Error(`Question Q${index} already has an answer.`);
+				task.questions = questions.map((q) => (q === question ? { ...q, answer: message } : q));
+			} else {
+				const index = questions.reduce((highest, q) => Math.max(highest, q.index), 0) + 1;
+				if (!Number.isSafeInteger(index)) throw new Error("No question number is available on this task.");
+				task.questions = [...questions, { index, ...message }];
+			}
+			mutated = true;
 		}
 
 		if (input.appendComments && input.appendComments.length > 0) {
@@ -4349,33 +4381,139 @@ export class Core {
 		return await this.createDocumentFromInput({ title, content }, autoCommit);
 	}
 
-	async createDocumentFromInput(input: DocumentCreateInput, autoCommit?: boolean): Promise<Document> {
-		const title = input.title.trim();
-		if (!title) {
-			throw new Error("Title is required to create a document.");
-		}
+	/** Check both locations so a duplicate or archived link cannot be mistaken for a new decision. */
+	async decisionLibrary(): Promise<Document[]> {
+		const unreadable: string[] = [];
+		const [active, archived] = await Promise.all([
+			this.fs.listDocuments(unreadable),
+			this.fs.listArchivedDocuments(unreadable),
+		]);
+		if (unreadable.length) throw new RecordRefusedError(`Unable to read documentation: ${unreadable.join(", ")}`);
+		return [...active, ...archived];
+	}
 
+	/** Only the older decision owns the link. Validate the chain before writing to avoid cycles. */
+	private async decisionMetadata(
+		id: string,
+		type: Document["type"],
+		input: Pick<DocumentUpdateInput, "decisionStatus" | "supersededBy">,
+		existing?: Document,
+	): Promise<Pick<Document, "decisionStatus" | "supersededBy">> {
+		const value = input.supersededBy;
+		if (value !== undefined && (type !== "decision" || typeof value !== "string")) {
+			throw new Error("Replacement decision requires a decision document and a document ID.");
+		}
+		const target = value?.trim();
+		const decisionStatus = documentDecisionStatus(
+			type,
+			input.decisionStatus !== undefined
+				? input.decisionStatus
+				: target
+					? "superseded"
+					: type === "decision"
+						? existing?.decisionStatus
+						: undefined,
+		);
+		if (!target) {
+			return {
+				decisionStatus,
+				supersededBy: value === undefined && decisionStatus === "superseded" ? existing?.supersededBy : undefined,
+			};
+		}
+		if (decisionStatus !== "superseded") throw new Error("Replacement decision requires superseded status.");
+		const documents = await this.decisionLibrary();
+		const visited = new Set([documentIdKey(id)]);
+		let next: string | undefined = target;
+		let supersededBy: string | undefined;
+		while (next) {
+			const key = documentIdKey(next);
+			if (visited.has(key)) throw new Error("Replacement decision cannot create a cycle or refer to itself.");
+			visited.add(key);
+			const doc: Document | null = findDocumentById(documents, next, (record) => this.fs.documentProjectPath(record));
+			if (doc?.type !== "decision" || (!supersededBy && doc.archived)) {
+				throw new Error(`Replacement decision ${next} must reference an existing decision document.`);
+			}
+			supersededBy ??= normalizeDocumentId(doc.id);
+			next = doc.supersededBy;
+		}
+		return { decisionStatus, supersededBy };
+	}
+
+	async createDocumentFromInput(input: DocumentCreateInput, autoCommit?: boolean): Promise<Document> {
+		return this.withCreateLock(() => this.allocateDocument(input, autoCommit));
+	}
+
+	/** The caller holds the allocation lock, including when checking a repeated promotion. */
+	private async allocateDocument(
+		input: DocumentCreateInput,
+		autoCommit?: boolean,
+		sourceQuestion?: DecisionSource,
+	): Promise<Document> {
+		const title = input.title.trim();
+		if (!title) throw new Error("Title is required to create a document.");
 		const subPath = normalizeDocumentSubPath(input.path);
 		const tags = normalizeStringList(input.tags);
 		const type = normalizeDocumentTypeInput(input.type) ?? "other";
-		const decisionStatus = documentDecisionStatus(type, input.decisionStatus);
-		const document = await this.withCreateLock(async () => {
-			const id = normalizeDocumentId(await generateNextDocId(this));
-			const document: Document = {
-				id,
-				title,
-				type,
-				decisionStatus,
-				createdDate: formatUtcTimestamp(),
-				rawContent: input.content ?? documentTemplate(type),
-				...(tags && tags.length > 0 && { tags }),
-			};
+		const id = normalizeDocumentId(await generateNextDocId(this));
+		const document: Document = {
+			id,
+			title,
+			type,
+			...(await this.decisionMetadata(id, type, input)),
+			...(sourceQuestion && { sourceQuestion }),
+			createdDate: formatUtcTimestamp(),
+			rawContent: input.content ?? documentTemplate(type),
+			...(tags && tags.length > 0 && { tags }),
+		};
+		await this.createDocument(document, autoCommit, subPath);
+		const saved = (await this.getDocument(id)) ?? document;
+		this.contentStore?.addDocument(saved);
+		return saved;
+	}
 
-			await this.createDocument(document, autoCommit, subPath);
-			return document;
-		});
-
-		return (await this.getDocument(document.id)) ?? document;
+	/** A decision owns its source link. No second write or change to the task's revision is needed. */
+	async promoteTaskAnswer(
+		taskId: string,
+		index: number,
+		edits: PromoteAnswerInput = {},
+		autoCommit?: boolean,
+	): Promise<Document> {
+		if (!Number.isSafeInteger(index) || index < 1)
+			throw new RecordRefusedError("Question number must be a positive integer.");
+		const task = await this.loadWorkingCopyTask(taskId, true);
+		if (!task) throw new RecordRefusedError(`Task not found: ${taskId}`);
+		return this.fs.withTaskLock(task, () =>
+			this.withCreateLock(async () => {
+				const current = await this.loadWorkingCopyTask(taskId, true);
+				if (!current || isReadOnlyTask(current)) throw new RecordRefusedError(`Task not found: ${taskId}`);
+				assertRecordRevision("Task", current, edits.expectedRevision);
+				const question = current.questions?.find((q) => q.index === index);
+				if (!question?.answer)
+					throw new RecordRefusedError(`${current.id} Q${index} needs an answer before it can become a decision.`);
+				const docs = await this.decisionLibrary();
+				const matches = docs.filter((doc) => fromAnswer(doc, current, question));
+				if (matches.length > 1) throw new RecordRefusedError(`Multiple decisions refer to ${current.id} Q${index}.`);
+				if (matches[0]) {
+					findDocumentById(docs, matches[0].id, (doc) => this.fs.documentProjectPath(doc));
+					return matches[0];
+				}
+				const title = edits.title ?? question.body.split("\n")[0]?.slice(0, 120);
+				const decision = edits.decision ?? question.answer.body;
+				if (typeof title !== "string" || !title.trim() || typeof decision !== "string" || !decision.trim()) {
+					throw new RecordRefusedError("A decision title and text are required.");
+				}
+				const content = documentTemplate("decision", undefined, {
+					Background: question.body,
+					Decision: decision.trim(),
+					"Related tasks": `${current.id} · Q${index}`,
+				});
+				return this.allocateDocument({ title, content, type: "decision" }, autoCommit, {
+					taskId: current.id,
+					index,
+					askedAt: question.createdDate,
+				});
+			}),
+		);
 	}
 
 	/**
@@ -4384,45 +4522,48 @@ export class Core {
 	 * through this method, so they refuse with that one message.
 	 */
 	async updateDocumentFromInput(input: DocumentUpdateInput, autoCommit?: boolean): Promise<Document> {
-		return await this.fs.withDocumentLock(input.id, async () => {
-			const existingDoc = await this.getDocument(input.id);
-			if (!existingDoc) {
-				throw new Error(documentNotFoundMessage(input.id));
-			}
-			if (existingDoc.archived) {
-				throw new DocumentArchivedError(existingDoc.id);
-			}
+		const update = () =>
+			this.fs.withDocumentLock(input.id, async () => {
+				const existingDoc = await this.getDocument(input.id);
+				if (!existingDoc) {
+					throw new Error(documentNotFoundMessage(input.id));
+				}
+				if (existingDoc.archived) {
+					throw new DocumentArchivedError(existingDoc.id);
+				}
 
-			assertRecordRevision("Document", existingDoc, input.expectedRevision);
-			const normalizedTitle = input.title?.trim();
-			if (input.title !== undefined && !normalizedTitle) {
-				throw new Error("Document title cannot be empty.");
-			}
+				assertRecordRevision("Document", existingDoc, input.expectedRevision);
+				const normalizedTitle = input.title?.trim();
+				if (input.title !== undefined && !normalizedTitle) {
+					throw new Error("Document title cannot be empty.");
+				}
 
-			const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
-			const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
-			const decisionStatus = documentDecisionStatus(
-				type,
-				input.decisionStatus === undefined && type === "decision" ? existingDoc.decisionStatus : input.decisionStatus,
-			);
-			const subPath =
-				input.path === undefined
-					? getDocumentSubPathFromRelativePath(existingDoc.path)
-					: normalizeDocumentSubPath(input.path);
-			const updatedDoc: Document = {
-				...existingDoc,
-				id: normalizeDocumentId(existingDoc.id),
-				title: normalizedTitle ?? existingDoc.title,
-				type,
-				decisionStatus,
-				rawContent: input.content ?? existingDoc.rawContent,
-				updatedDate: formatUtcTimestamp(),
-				tags: tags && tags.length > 0 ? tags : undefined,
-			};
+				const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
+				const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
+				const subPath =
+					input.path === undefined
+						? getDocumentSubPathFromRelativePath(existingDoc.path)
+						: normalizeDocumentSubPath(input.path);
+				const updatedDoc: Document = {
+					...existingDoc,
+					id: normalizeDocumentId(existingDoc.id),
+					title: normalizedTitle ?? existingDoc.title,
+					type,
+					sourceQuestion: type === "decision" ? existingDoc.sourceQuestion : undefined,
+					...(await this.decisionMetadata(existingDoc.id, type, input, existingDoc)),
+					rawContent: input.content ?? existingDoc.rawContent,
+					updatedDate: formatUtcTimestamp(),
+					tags: tags && tags.length > 0 ? tags : undefined,
+				};
 
-			await this.createDocument(updatedDoc, autoCommit, subPath);
-			return (await this.getDocument(existingDoc.id)) ?? updatedDoc;
-		});
+				await this.createDocument(updatedDoc, autoCommit, subPath);
+				const saved = (await this.getDocument(existingDoc.id)) ?? updatedDoc;
+				if (existingDoc.path && existingDoc.path !== saved.path) this.contentStore?.removeDocument(existingDoc.path);
+				this.contentStore?.addDocument(saved);
+				return saved;
+			});
+		// Serialize new links, including concurrent A → B and B → A requests.
+		return input.supersededBy !== undefined ? this.withCreateLock(update) : update();
 	}
 
 	/**

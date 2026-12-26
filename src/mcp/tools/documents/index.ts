@@ -62,7 +62,7 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 		{
 			name: "document_update",
 			description:
-				"Update a document's content, title, metadata or path. Set decisionStatus on a decision document. Omitted content is preserved.",
+				"Update a document's content, title, metadata or path. Use decisionStatus or supersededBy on a decision document. Omitted content is preserved.",
 			inputSchema: documentUpdateSchema,
 			annotations: { title: "Update Document", destructiveHint: false },
 		},

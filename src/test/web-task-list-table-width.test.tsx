@@ -51,7 +51,7 @@ const setupDom = () => {
 	globalThis.localStorage = dom.window.localStorage as unknown as Storage;
 };
 
-const renderTaskList = (): HTMLElement => {
+const renderTaskList = (extra: Task[] = []): HTMLElement => {
 	setupDom();
 	const container = document.getElementById("root");
 	expect(container).toBeTruthy();
@@ -61,6 +61,7 @@ const renderTaskList = (): HTMLElement => {
 			<MemoryRouter>
 				<TaskList
 					tasks={[
+						...extra,
 						createTask({
 							id: "task-101",
 							title: "Fit the task table",
@@ -106,6 +107,30 @@ afterEach(() => {
 describe("TaskList table width budget", () => {
 	// The browser renders stored timestamps in the viewer's timezone, so pin one.
 	pinTimeZone("Asia/Tokyo");
+
+	it("filters compact rows by unanswered questions and clears the filter", () => {
+		const container = renderTaskList([
+			createTask({
+				title: "Needs approval",
+				rowSummary: {
+					acceptance: null,
+					openQuestion: { question: { index: 3, body: "When?", createdDate: "2026-01-01" }, more: 1 },
+				},
+			}),
+		]);
+		const toggle = Array.from(container.querySelectorAll("button")).find(
+			(button) => button.textContent?.trim() === "Needs feedback",
+		)!;
+		act(() => toggle.click());
+		expect(toggle.getAttribute("aria-pressed")).toBe("true");
+		expect(container.querySelectorAll("tbody tr")).toHaveLength(1);
+		expect(container.querySelector('[aria-label="Needs feedback 2"]')).toBeTruthy();
+		const clear = Array.from(container.querySelectorAll("button")).find(
+			(button) => button.textContent?.trim() === "Clear filters",
+		)!;
+		act(() => clear.click());
+		expect(container.querySelectorAll("tbody tr")).toHaveLength(2);
+	});
 
 	it("renders every column", () => {
 		const container = renderTaskList();

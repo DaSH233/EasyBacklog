@@ -1355,9 +1355,9 @@ export class FileSystem {
 	 * Lists drafts while skipping individual files that fail to parse, so one damaged
 	 * file cannot hide the healthy drafts from interactive selection.
 	 */
-	async listHealthyDrafts(): Promise<Task[]> {
+	async listHealthyDrafts(options?: { archived?: boolean }): Promise<Task[]> {
 		try {
-			const draftsDir = await this.getDraftsDir();
+			const draftsDir = options?.archived ? await this.getArchiveDraftsDir() : await this.getDraftsDir();
 			const taskFiles = (
 				await Array.fromAsync(new Bun.Glob(buildGlobPattern("draft")).scan({ cwd: draftsDir, followSymlinks: true }))
 			).sort();

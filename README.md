@@ -17,6 +17,21 @@ EasyBacklog 是一个本地任务管理工具，基于 Alex Gavrilescu 发起的
 | 项目可控制 AI 自动管理任务 | 初始化时选择是否允许 AI 在开发过程中自动创建和更新任务。默认关闭时，仍可手动管理任务，也可明确要求 AI 操作指定任务。 |
 | 提供 EasyBacklog Skill | 在 Codex 中调用 Skill 可以打开或复用当前项目的看板，并按项目设置和任务阶段读取相应指南。 |
 
+## 项目概览与任务问答
+
+打开 Web 首页即可查看看板完成比例、待回答问题、进行中和受阻任务、可开始的任务、待审决策、最近完成的任务和草稿。点击项目名称返回首页。`/board` 仍可直接打开看板。`backlog overview --plain` 在终端打印概览，`backlog overview` 保留原统计视图。
+
+需要确认具体事项时，在任务详情中点击「提问」。对方可以从首页或「全部任务」的「待回答」筛选进入任务并回答。问答保存在原任务 Markdown 中，按任务独立编号，可搜索正文。每个问题只能回答一次，后续变更可继续提问。提问和回答都不会自动改变任务状态、负责人或依赖关系。
+
+```bash
+backlog task ask BACK-1 "导出日期使用哪个时区？" --author @codex
+backlog task list --needs-feedback --plain
+backlog task view BACK-1 --plain
+backlog task answer BACK-1 1 "使用 UTC。" --author @alex
+```
+
+示例中的 `BACK-1` 和问题编号请替换为实际值。终端任务列表中按 `U` 切换待回答筛选，按 `W` 提问或回答。草稿转为正式任务后可提问。
+
 ## 安全编辑
 
 在浏览器中编辑任务、草稿或文档时，如果其他窗口、CLI 或 MCP 已修改同一份文件，编辑器会保留你的输入并提示有新版本。请先复制需要保留的内容，再点「刷新并放弃本地更改」。离开有未保存更改的文档或关闭页面时，浏览器会提示确认。
@@ -39,7 +54,7 @@ EasyBacklog 是一个本地任务管理工具，基于 Alex Gavrilescu 发起的
 
 ## 决策记录
 
-单个任务的取舍可写入实施笔记。跨任务的长期约定可在「文档」中新建，选择「决策记录」。
+单个任务的取舍可写入实施笔记。跨任务的长期约定可从侧栏「决策」进入，点击「新建决策」套用模板。也可在「文档」中选择「决策记录」。两个入口读写同一份 Markdown 文档。
 
 决策默认处于「提议中」，可编辑为「已接受」「已拒绝」或「已取代」。状态显示在文档侧栏和详情页。决策使用普通的 `doc-…` 编号，和其他文档一样支持搜索、任务引用和归档。
 
@@ -49,6 +64,29 @@ backlog doc update doc-1 --status accepted
 ```
 
 第二条命令中的 `doc-1` 请替换为创建时返回的编号。将决策改回其他文档类型会移除决策状态，保留正文。
+
+若 `doc-3` 取代 `doc-1`，可在旧决策中将状态改为「已取代」并选择新版文档，或运行 `backlog doc update doc-1 --superseded-by doc-3`。旧文档记录 `superseded_by: doc-3` 并保留原文，详情页可在两份决策间跳转。替代文档须为其他未归档决策，不能形成循环。
+
+运行 `backlog doc update doc-1 --superseded-by ""` 可解除链接并保留「已取代」状态。改为其他状态或文档类型也会移除该链接。若新版决策被永久删除，旧决策会保留原编号。只要决策的替代关系或本地任务、草稿的 `references` 仍明确引用该文档编号，系统就不会将它分配给新文档。归档记录同样保留引用。
+
+### 审阅和追踪决策
+
+在「决策」页按状态筛选，或搜索编号、标题、正文、标签和来源任务。可直接接受、拒绝提议，或指定取代它的决策。「决策演进」展示前后版本和所选决策的关联任务。只有替代链末尾的决策已接受且未归档时，才会标为当前决策。取代旧决策不会自动接受新提议。
+
+在任务详情中展开「已回答」，选择「将回答转为决策」，核对标题和决策内容后点击「创建待审决策」。系统会保留原问答，记录来源任务和问题编号。重复操作会返回同一份决策，包括已归档的记录。新建或编辑任务时，也可以用「关联决策」引用已有决策。
+
+```bash
+backlog decision list --status accepted --search "UTC" --json
+backlog decision create "导出时间使用 UTC"
+backlog decision view doc-2
+backlog decision accept doc-2
+backlog decision supersede doc-1 --by doc-2
+backlog decision history doc-1
+backlog task promote-answer TASK-1 2 --title "导出文件采用 UTF-8"
+backlog task edit TASK-1 --add-ref doc-2
+```
+
+请用项目中的实际任务编号、问题序号和文档编号替换示例值。拒绝提议可用 `backlog decision reject doc-2`。
 
 ### 旧决策记录迁移
 

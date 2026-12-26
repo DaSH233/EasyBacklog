@@ -1,12 +1,16 @@
+import { documentIdsEqual } from "../../utils/document-id";
+import { decisionReferenceKey } from "../../utils/document-decision";
+import { decisionStatusLabels } from "./DecisionStatusBadge";
+import TaskQuestions from "./TaskQuestions";
 import NewerVersionNotice from "./NewerVersionNotice";
 import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
 import { readContentViewMode, rememberContentViewMode } from "../utils/content-view-mode";
 import { useTranslation } from "../contexts/LanguageContext";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Milestone, type Task, type TaskComment } from "../../types";
+import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Document as BacklogDocument, type Milestone, type Task, type TaskComment } from "../../types";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
 import Modal from "./Modal";
-import { apiClient, hasConflictCode, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { type TaskUpdateRequest, apiClient, hasConflictCode, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
 import MDEditor from "./LocalizedMarkdownEditor";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
@@ -35,6 +39,7 @@ interface Props {
   onArchive?: () => Promise<void> | void; // For archiving tasks
   onDependencyCleanup?: (taskId: string, cleanedTaskIds: string[]) => void; // Reports records that lost a reference
   availableStatuses?: string[]; // Available statuses for new tasks
+  decisions?: BacklogDocument[];
   availableTasks?: Task[]; // Shared task corpus for dependency selection
   onNavigateToTask?: (task: Task) => void; // Opens another task, preserving close/back context
   isDraftMode?: boolean; // Whether creating a draft
@@ -51,18 +56,12 @@ interface Props {
 
 type Mode = "preview" | "edit" | "create";
 
-type TaskUpdatePayload = Omit<Partial<Task>, "dueDate" | "project" | "milestone"> & {
-  expectedRevision?: string;
-  milestone?: string | null;
-	dueDate?: string | null;
-  project?: string | null;
+type TaskUpdatePayload = TaskUpdateRequest & {
   definitionOfDoneAdd?: string[];
   definitionOfDoneRemove?: number[];
   definitionOfDoneCheck?: number[];
   definitionOfDoneUncheck?: number[];
   disableDefinitionOfDoneDefaults?: boolean;
-  commentsAppend?: string[];
-  commentAuthor?: string;
 };
 
 type InlineMetaUpdatePayload = Omit<Partial<Task>, "milestone"> & {
@@ -193,6 +192,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   onArchive,
   onDependencyCleanup,
   availableStatuses = EMPTY_STATUSES,
+  decisions = [],
   availableTasks = EMPTY_TASKS,
   onNavigateToTask,
   availableMilestones: _availableMilestones,
@@ -246,6 +246,8 @@ export const TaskDetailsModal: React.FC<Props> = ({
   const [plan, setPlan] = useState(task?.implementationPlan || "");
   const [notes, setNotes] = useState(task?.implementationNotes || "");
   const [displayComments, setDisplayComments] = useState<TaskComment[]>(task?.comments ?? []);
+  const [questionReset, setQuestionReset] = useState(0);
+  const [questionDirty, setQuestionDirty] = useState(false);
   const [commentBody, setCommentBody] = useState("");
   const [commentAuthor, setCommentAuthor] = useState("");
   const [commentSaving, setCommentSaving] = useState(false);
@@ -563,6 +565,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   useEffect(() => {
     editSessionRef.current += 1;
     activeDemotionRequest.current = null;
+    setQuestionDirty(false);
     saveInFlightRef.current = false;
     setSaving(false);
     setDemoting(false);
@@ -594,7 +597,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true } as any);
-  }, [mode, title, description, plan, notes, finalSummary, criteria, definitionOfDone, status, availableStatuses, isReadOnly, newVersionAvailable, refreshing, hasPendingUpdates]);
+  }, [questionDirty, commentBody, commentAuthor, mode, title, description, plan, notes, finalSummary, criteria, definitionOfDone, status, availableStatuses, isReadOnly, newVersionAvailable, refreshing, hasPendingUpdates]);
 
   useEffect(() => {
     if (!isOpen || isCreateMode || mode !== "edit" || saving || hasPendingUpdates) return;
@@ -729,7 +732,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       dependencies.length > 0 ||
       references.length > 0 ||
       modifiedFiles.length > 0);
-  const hasUnsavedEdits =
+  const hasUnsavedEdits = questionDirty ||
     (mode === "edit" || mode === "create") && (isDirty || hasCommentDraft || hasCreateModeEntries);
 
   useUnsavedChangesWarning(isOpen && hasUnsavedEdits);
@@ -776,6 +779,8 @@ export const TaskDetailsModal: React.FC<Props> = ({
       lastIncomingVersionRef.current = task?.revision;
       setCommentBody("");
       setCommentAuthor("");
+      setQuestionDirty(false);
+      setQuestionReset(previous => previous + 1);
       modeRef.current = "preview";
       setMode(rememberContentViewMode("task", task?.id, "preview"));
       refreshAfterCommentChange();
@@ -897,8 +902,11 @@ export const TaskDetailsModal: React.FC<Props> = ({
         return;
       }
       resetForm(next, latest.revision);
+      onTaskUpdated?.(latest);
       setCommentBody("");
       setCommentAuthor("");
+      setQuestionDirty(false);
+      setQuestionReset(previous => previous + 1);
       modeRef.current = "edit";
       setMode("edit");
       if (onSaved) await onSaved();
@@ -951,6 +959,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       // re-send a value the form never showed -- clearing a stale project when none are
       // configured, or failing the whole save when the stored value is no longer valid.
       if (isCreateMode) {
+        if (references.length) taskData.references = references;
         taskData.type = taskType;
         taskData.project = project.trim().length > 0 ? project.trim() : undefined;
       }
@@ -1061,6 +1070,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
         await persistTaskUpdates(updates);
         if (onSaved) await onSaved();
       } catch (err) {
+        if (updates.references !== undefined) setReferences(task.references ?? []);
         console.error("Failed to update task metadata", err);
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -1390,6 +1400,33 @@ export const TaskDetailsModal: React.FC<Props> = ({
               />
             </div>
           )}
+          {task && !isCreateMode && (!isOpenDraft || !!task.questions?.length) && (
+            <TaskQuestions
+              key={`${modalIdentity}-${questionReset}`}
+              questions={task.questions ?? []}
+              dateFormat={dateFormat}
+              readOnly={isReadOnly || isOpenDraft || !!isDraftMode}
+              busy={saving || demoting || refreshing || newVersionAvailable || hasPendingUpdates}
+              onDirty={setQuestionDirty}
+              onPromote={async (index, title, decision) => {
+                try {
+                  const saved = await apiClient.promoteAnswer(task.id, index, {
+                    title, decision, expectedRevision: formRevisionRef.current,
+                  });
+                  if (onSaved) void onSaved();
+                  return saved;
+                } catch (failure) {
+                  if (hasConflictCode(failure, "TASK_CHANGED")) setNewVersionAvailable(true);
+                  throw failure;
+                }
+              }}
+              onSubmit={async (updates) => {
+                await persistTaskUpdates(updates);
+                if (onSaved) void onSaved();
+              }}
+            />
+          )}
+
           {/* Description */}
           <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
             <SectionHeader title={t("Description")} />
@@ -1472,10 +1509,16 @@ export const TaskDetailsModal: React.FC<Props> = ({
                 <ul className="space-y-2">
                   {references.map((ref, idx) => {
                     if (modifiedFiles.includes(ref)) return null;
+                    const key = decisionReferenceKey(ref);
+                    const decision = key && decisions.find(doc => documentIdsEqual(doc.id, key));
                     return (
                     <li key={idx} className="flex items-center gap-3 group">
                       <span className="flex-1 min-w-0">
-                        {ref.startsWith("http://") || ref.startsWith("https://") ? (
+                        {key ? (
+                          <a className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" href={`/documentation/${key}`}>
+                            {ref}{decision && ` · ${decision.title}`}
+                          </a>
+                        ) : ref.startsWith("http://") || ref.startsWith("https://") ? (
                           <ReferenceLink href={ref} />
                         ) : (
                           <code className="text-sm font-mono text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded break-all">
@@ -1503,6 +1546,22 @@ export const TaskDetailsModal: React.FC<Props> = ({
                 </ul>
               ) : (
                 <p className="text-sm text-gray-500 dark:text-gray-400">{t("No references")}</p>
+              )}
+              {!isReadOnly && decisions.length > 0 && (
+                <select
+                  aria-label={t("Link decision")}
+                  value=""
+                  disabled={saving || hasPendingUpdates || newVersionAvailable}
+                  className="w-full min-w-0 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+                  onChange={event => {
+                    const value = event.target.value;
+                    if (value) void handleInlineMetaUpdate({ references: [...references, value] });
+                  }}
+                >
+                  <option value="">{t("Link decision")}</option>
+                  {decisions.filter(doc => !references.some(ref => decisionReferenceKey(ref) && documentIdsEqual(doc.id, ref)))
+                    .map(doc => <option key={doc.id} value={doc.id}>{doc.id} · {doc.title}{doc.decisionStatus && ` (${t(decisionStatusLabels[doc.decisionStatus])})`}</option>)}
+                </select>
               )}
               {mode === "preview" && !isReadOnly && (
                 <form

@@ -19,6 +19,8 @@ export function groupDocuments(docs: Document[], query: string, translate: (labe
 				doc.title,
 				doc.path,
 				doc.type,
+				doc.supersededBy,
+				doc.decisionStatus,
 				translate(documentTypeLabels[type]),
 				...(doc.tags ?? []),
 				doc.rawContent,

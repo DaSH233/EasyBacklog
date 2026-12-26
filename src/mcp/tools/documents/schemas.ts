@@ -41,6 +41,11 @@ export const documentCreateSchema: JsonSchema = {
 	type: "object",
 	properties: {
 		decisionStatus,
+		supersededBy: {
+			type: "string",
+			maxLength: 100,
+			description: "Replacement decision document ID. Use empty text to clear the link.",
+		},
 		title: {
 			type: "string",
 			minLength: 1,
@@ -72,6 +77,11 @@ export const documentUpdateSchema: JsonSchema = {
 	type: "object",
 	properties: {
 		decisionStatus,
+		supersededBy: {
+			type: "string",
+			maxLength: 100,
+			description: "Replacement decision document ID. Use empty text to clear the link.",
+		},
 		id: {
 			type: "string",
 			minLength: 1,

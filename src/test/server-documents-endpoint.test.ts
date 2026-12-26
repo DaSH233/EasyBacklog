@@ -154,6 +154,51 @@ describe("BacklogServer document endpoints", () => {
 		expect((await create("")).rawContent).toBe("");
 	});
 
+	it("promotes answered questions and reviews decisions with revision checks", async () => {
+		const post = <T>(path: string, body: object) => fetchJson<T>(path, { method: "POST", body: JSON.stringify(body) });
+		const item = await post<{ id: string }>("/api/tasks", { title: "Date export" });
+		const edit = (body: object) => fetchJson(`/api/tasks/${item.id}`, { method: "PUT", body: JSON.stringify(body) });
+		await edit({ askQuestion: { body: "Zone?" } });
+		const path = `/api/tasks/${item.id}/promote-answer`;
+		await expect(post(path, { number: 1 })).rejects.toThrow("400");
+		await edit({ answerQuestion: { index: 1, body: "UTC" } });
+		await expect(post(path, { number: 1, expectedRevision: "stale" })).rejects.toThrow("409");
+		const decision = await post<Document>(path, { number: 1, title: "Use UTC" });
+		expect(decision.decisionStatus).toBe("proposed");
+		const base = `/api/decisions/${decision.id}`;
+		expect((await post<Document>(`${base}/accept`, { expectedRevision: decision.revision })).decisionStatus).toBe(
+			"accepted",
+		);
+		await expect(post(`${base}/reject`, { expectedRevision: decision.revision })).rejects.toThrow("409");
+		expect(await fetchJson(`${base}/history`)).toMatchObject({
+			current: decision.id,
+			tasks: [{ id: item.id, question: 1 }],
+		});
+		expect(await fetchJson(`/api/task/${item.id}`)).toMatchObject({ questions: [{ decisionId: decision.id }] });
+		expect((await post<Document>(path, { number: 1 })).id).toBe(decision.id);
+	});
+
+	it("resolves replacement decisions, prevents cycles, and supports unlinking without replacing content", async () => {
+		const create = (title: string) =>
+			fetchJson<Document>("/api/docs", {
+				method: "POST",
+				body: JSON.stringify({ title, type: "decision", content: "Preserve me" }),
+			});
+		const a = await create("Old");
+		const b = await create("New");
+		const update = (doc: Document, supersededBy: string) =>
+			fetchJson<Document>(`/api/docs/${doc.id}`, {
+				method: "PUT",
+				body: JSON.stringify({ supersededBy, expectedRevision: doc.revision }),
+			});
+		const linked = await update(a, b.id.toUpperCase());
+		expect(linked).toMatchObject({ supersededBy: b.id, decisionStatus: "superseded", rawContent: "Preserve me" });
+		expect((await fetchJson<Document[]>("/api/docs")).find((doc) => doc.id === a.id)?.supersededBy).toBe(b.id);
+		await expect(update(b, a.id)).rejects.toThrow("400");
+		await expect(update(a, "")).rejects.toThrow("409");
+		expect((await update(linked, "")).supersededBy).toBeUndefined();
+	});
+
 	it("keeps a decision's body and metadata through status changes and type conversion", async () => {
 		const body = "## 背景\n\n保留原文";
 		const created = await fetchJson<Document>("/api/docs", {

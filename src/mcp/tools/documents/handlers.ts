@@ -30,6 +30,7 @@ export class DocumentHandlers {
 	private formatDocumentSummaryLine(document: Document): string {
 		const metadata: string[] = [
 			`type: ${document.type}`,
+			...(document.supersededBy ? [`Superseded by: ${document.supersededBy}`] : []),
 			...(document.decisionStatus ? [`status: ${document.decisionStatus}`] : []),
 			`path: ${document.path ?? "(unknown)"}`,
 			`created: ${formatUtcDateForDisplay(document.createdDate, { appendUtcLabel: true })}`,
@@ -199,7 +200,9 @@ export class DocumentHandlers {
 		for (const result of documents) {
 			const { document } = result;
 			const scoreText = this.formatScore(result.score);
-			const status = document.decisionStatus ? ` [${document.decisionStatus}]` : "";
+			const status = document.decisionStatus
+				? ` [${document.decisionStatus}]${document.supersededBy ? ` → ${document.supersededBy}` : ""}`
+				: "";
 			lines.push(`  ${document.id} - ${document.title}${status} (${document.path ?? "(unknown)"})${scoreText}`);
 		}
 

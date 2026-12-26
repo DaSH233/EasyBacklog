@@ -5,6 +5,7 @@ import type { Document, DocumentSearchResult, Task, TaskSearchResult } from "../
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import type { ListPage } from "../utils/list-window.ts";
 import type { TaskReadiness } from "../utils/readiness.ts";
+import { openQuestionCount } from "../utils/task-questions.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 
 /** The compact fields of a task-shaped list entry. Draft list entries use them as is; task entries add `isReady`. */
@@ -38,6 +39,8 @@ type TaskSummaryJson = CompactTaskJson & {
 	 * the task is unfinished and every dependency it names resolved to a completed task.
 	 */
 	isReady: boolean;
+	needsFeedback: boolean;
+	openQuestionCount: number;
 };
 
 type ChecklistItemJson = {
@@ -46,8 +49,7 @@ type ChecklistItemJson = {
 	checked: boolean;
 };
 
-type TaskCommentJson = {
-	index: number;
+type TaskEntryJson = {
 	body: string;
 	createdAt: string | null;
 	author: string | null;
@@ -77,7 +79,8 @@ type TaskDetailsJson = TaskSummaryJson & {
 	definitionOfDone: ChecklistItemJson[];
 	implementationPlan: string | null;
 	implementationNotes: string | null;
-	comments: TaskCommentJson[];
+	comments: Array<TaskEntryJson & { index: number }>;
+	questions: Array<TaskEntryJson & { index: number; answer: TaskEntryJson | null; decisionId?: string }>;
 	finalSummary: string | null;
 };
 
@@ -85,6 +88,8 @@ type DocumentSummaryJson = {
 	id: string;
 	title: string;
 	type: Document["type"];
+	decisionStatus?: Document["decisionStatus"];
+	supersededBy?: string;
 	path: string | null;
 	tags: string[];
 	createdAt: string | null;
@@ -142,7 +147,13 @@ function toCompactTaskJson(task: Task): CompactTaskJson {
 }
 
 function toTaskSummaryJson(task: TaskListItem): TaskSummaryJson {
-	return { ...toCompactTaskJson(task), isReady: task.isReady };
+	const unanswered = openQuestionCount(task);
+	return {
+		...toCompactTaskJson(task),
+		isReady: task.isReady,
+		needsFeedback: unanswered > 0,
+		openQuestionCount: unanswered,
+	};
 }
 
 function toProjectRelativePath(projectRoot: string, filePath: string | undefined): string | null {
@@ -162,6 +173,10 @@ function toDependencyGraphJson(graph: DependencyGraph): DependencyGraphJson {
 	return { root: graph.rootId, nodes: graph.nodes, edges: graph.edges };
 }
 
+function toTaskEntryJson(entry: { body: string; createdDate: string; author?: string }): TaskEntryJson {
+	return { body: entry.body, createdAt: normalizePublicDate(entry.createdDate), author: nullable(entry.author) };
+}
+
 function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJson {
 	return {
 		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady }),
@@ -179,12 +194,13 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 		comments: (task.comments ?? [])
 			.slice()
 			.sort((a, b) => a.index - b.index)
-			.map((comment) => ({
-				index: comment.index,
-				body: comment.body,
-				createdAt: normalizePublicDate(comment.createdDate),
-				author: nullable(comment.author),
-			})),
+			.map((comment) => ({ index: comment.index, ...toTaskEntryJson(comment) })),
+		questions: (task.questions ?? []).map((question) => ({
+			index: question.index,
+			...toTaskEntryJson(question),
+			...(question.decisionId && { decisionId: question.decisionId }),
+			answer: question.answer ? toTaskEntryJson(question.answer) : null,
+		})),
 		finalSummary: nullable(task.finalSummary),
 	};
 }
@@ -194,6 +210,7 @@ function toDocumentSummaryJson(document: Document, projectRoot: string, docsDir:
 		id: document.id,
 		title: document.title,
 		type: document.type,
+		...(document.decisionStatus && { decisionStatus: document.decisionStatus, supersededBy: document.supersededBy }),
 		path: document.path ? toProjectRelativePath(projectRoot, join(docsDir, document.path)) : null,
 		tags: document.tags ?? [],
 		createdAt: normalizePublicDate(document.createdDate),

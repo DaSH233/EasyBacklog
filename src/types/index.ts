@@ -36,6 +36,19 @@ export interface TaskComment {
 	author?: string;
 }
 
+export interface TaskQuestionMessage {
+	body: string;
+	createdDate: string;
+	author?: string;
+}
+
+export interface TaskQuestion extends TaskQuestionMessage {
+	/** Derived on detail reads from the decision document. */
+	decisionId?: string;
+	index: number;
+	answer?: TaskQuestionMessage;
+}
+
 export interface TaskCommentInput {
 	body: string;
 	author?: string;
@@ -60,12 +73,17 @@ export interface Task {
 	/** Internal list reads keep the Markdown until a detail or text search needs its sections. */
 	readonly bodyDeferred?: boolean;
 	/** Browser rows have no Markdown. Their checklist counts come from the selected revision. */
-	readonly rowSummary?: { acceptance: { checked: number; total: number } | null };
+	readonly rowSummary?: {
+		openQuestion?: { question: TaskQuestion; more: number };
+		decisionReferences?: string[];
+		acceptance: { checked: number; total: number } | null;
+	};
 	readonly rawContent?: string; // Raw markdown content without frontmatter (read-only: do not modify directly)
 	description?: string;
 	implementationPlan?: string;
 	implementationNotes?: string;
 	comments?: TaskComment[];
+	questions?: TaskQuestion[];
 	finalSummary?: string;
 	/** Structured acceptance criteria parsed from body (checked state + text + index) */
 	acceptanceCriteriaItems?: AcceptanceCriterion[];
@@ -185,6 +203,8 @@ export interface TaskUpdateInput {
 	appendImplementationNotes?: string[];
 	clearImplementationNotes?: boolean;
 	appendComments?: Array<TaskCommentInput | string>;
+	askQuestion?: { body: string; author?: string };
+	answerQuestion?: { index: number; body: string; author?: string };
 	finalSummary?: string;
 	appendFinalSummary?: string[];
 	clearFinalSummary?: boolean;
@@ -201,6 +221,7 @@ export interface TaskUpdateInput {
 }
 
 export interface TaskListFilter {
+	needsFeedback?: boolean;
 	/** Matches any of these when several are given, mirroring `excludeStatus`. */
 	status?: string | string[];
 	excludeStatus?: string | string[];
@@ -229,12 +250,17 @@ export type DocumentType = (typeof DOCUMENT_TYPE_VALUES)[number];
 export const DECISION_STATUSES = ["proposed", "accepted", "rejected", "superseded"] as const;
 export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 
+export type DecisionSource = { taskId: string; index: number; askedAt: string };
+export type PromoteAnswerInput = { title?: string; decision?: string; expectedRevision?: string };
+
 export interface Document {
+	sourceQuestion?: DecisionSource;
 	revision?: string;
 	id: string;
 	title: string;
 	type: DocumentType;
 	decisionStatus?: DecisionStatus;
+	supersededBy?: string;
 	createdDate: string;
 	updatedDate?: string;
 	rawContent: string; // Raw markdown content without frontmatter
@@ -255,6 +281,7 @@ export type DocumentCreateInput = {
 	content?: string;
 	type?: Document["type"];
 	decisionStatus?: DecisionStatus;
+	supersededBy?: string;
 	path?: string;
 	tags?: string[];
 };
@@ -266,6 +293,7 @@ export type DocumentUpdateInput = {
 	title?: string;
 	type?: Document["type"];
 	decisionStatus?: DecisionStatus;
+	supersededBy?: string;
 	path?: string | null;
 	tags?: string[];
 };
@@ -281,6 +309,7 @@ export interface SearchMatch {
 }
 
 export interface SearchFilters {
+	needsFeedback?: boolean;
 	status?: string | string[];
 	excludeStatus?: string | string[];
 	type?: string | string[];

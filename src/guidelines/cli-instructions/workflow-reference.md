@@ -101,6 +101,11 @@ Use CLI commands for Backlog changes:
 - List with task filters: `backlog task list --status "<active status>" --assignee @your-name --labels backend --search "auth" --limit 20 --plain`
 - Update: `backlog task edit {{TASK_ID:123}} ...`
 - Create docs: `backlog doc create "Title" --content "Initial markdown"` (multiline bodies use real newlines). Omit `--content` for the selected type's template, or pass `--content ""` for an empty body. The default type is `other`.
+- Use `backlog overview --plain` to check open questions, proposed decisions and task progress. Use `backlog task list --needs-feedback --plain` to find the tasks that need an answer.
+- Find shared decisions with `backlog decision list --status accepted --search "topic"`. Read `backlog decision view doc-1` and `backlog decision history doc-1` to check replacements and related tasks.
+- Start a proposal with `backlog decision create "Title"` or `backlog task promote-answer {{TASK_ID:123}} 1`. Repeating promotion returns the linked decision. Link an existing decision with `backlog task edit {{TASK_ID:123}} --add-ref doc-1`.
+- For a confirmed choice, use `backlog decision accept doc-1`, `backlog decision reject doc-1` or `backlog decision supersede doc-1 --by doc-2`. The last command changes only the older decision.
+- Link an older decision to its successor with `backlog doc update doc-1 --superseded-by doc-2`. Use `--superseded-by ""` to remove only the link. The link reserves the replacement ID even after deletion. Local tasks and drafts, including archived records, also reserve document IDs explicitly listed as `doc-N` in `references`.
 - Create a decision: `backlog doc create "Title" --type decision`. Use `backlog doc update doc-1 --status accepted` to change just the status. Decisions support `proposed` (default), `accepted`, `rejected`, and `superseded`.
 - Update docs: `backlog doc update doc-1 --content "Markdown"`
 - Archive docs: `backlog doc archive doc-1` moves the file to `backlog/archive/docs/`. The ID stays reserved. The document stays viewable with `backlog doc view` and is read-only. Tasks and drafts whose documentation names the file are printed, not changed.

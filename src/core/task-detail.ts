@@ -1,6 +1,7 @@
 import { taskWithDetails } from "../markdown/task-body.ts";
-import type { Task } from "../types/index.ts";
+import { isWorkingCopyTask, type Task } from "../types/index.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
+import { fromAnswer } from "../utils/document-decision.ts";
 import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import type { Core } from "./backlog.ts";
@@ -120,7 +121,15 @@ export async function loadTaskDetail(
 	task: Task,
 	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
 ): Promise<TaskDetail> {
-	return toTaskDetail(task, await loadTaskCorpus(core, options));
+	const detail = toTaskDetail(task, await loadTaskCorpus(core, options));
+	if (isWorkingCopyTask(task) && detail.questions?.some((q) => q.answer)) {
+		const docs = [...(await core.filesystem.listDocuments()), ...(await core.filesystem.listArchivedDocuments())];
+		detail.questions = detail.questions.map((q) => {
+			const matches = docs.filter((doc) => fromAnswer(doc, task, q));
+			return matches.length === 1 ? { ...q, decisionId: matches[0]?.id } : q;
+		});
+	}
+	return detail;
 }
 
 /**

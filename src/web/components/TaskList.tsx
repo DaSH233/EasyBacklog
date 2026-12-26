@@ -1,6 +1,8 @@
 import { getStatusColor, sortTaskTable, type TaskSortColumn, type SortDirection } from "../utils/task-table";
 import { useTranslation } from "../contexts/LanguageContext";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { needsFeedback } from "../../utils/task-questions";
+import OpenQuestionsMark from "./OpenQuestionsMark";
 import { useSearchParams } from "react-router-dom";
 import { apiClient } from "../lib/api";
 import type {
@@ -121,6 +123,7 @@ const TaskList: React.FC<TaskListProps> = ({
 }) => {
   const { t } = useTranslation();
 	const [searchParams, setSearchParams] = useSearchParams();
+	const feedbackOnly = searchParams.get("needsFeedback") === "true";
 	const statusOptions = useMemo(
 		() => (availableStatuses.length > 0 ? availableStatuses : [...DEFAULT_STATUSES]),
 		[availableStatuses],
@@ -327,8 +330,10 @@ const TaskList: React.FC<TaskListProps> = ({
 		nextPriority: string,
 		nextLabels: string[],
 		nextMilestone: string,
+		feedback = feedbackOnly,
 	) => {
 		const params = new URLSearchParams();
+		if (feedback) params.set("needsFeedback", "true");
 		for (const status of nextStatuses) {
 			if (status.trim()) {
 				params.append("status", status.trim());
@@ -387,7 +392,7 @@ const TaskList: React.FC<TaskListProps> = ({
 		setPriorityFilter("");
 		setLabelFilter([]);
 		setMilestoneFilter("");
-		syncUrl([], [], "", [], "");
+		syncUrl([], [], "", [], "", false);
 		setDisplayTasks(sortedBaseTasks);
 		setError(null);
 	};
@@ -473,7 +478,10 @@ const TaskList: React.FC<TaskListProps> = ({
 		</colgroup>
 	);
 
-	const sortedDisplayTasks = useMemo(() => sortTaskTable(displayTasks, sortColumn, sortDirection, availablePriorities, milestoneEntities), [availablePriorities, displayTasks, milestoneEntities, sortColumn, sortDirection]);
+	const sortedDisplayTasks = useMemo(() => {
+		const rows = feedbackOnly ? displayTasks.filter(needsFeedback) : displayTasks;
+		return sortTaskTable(rows, sortColumn, sortDirection, availablePriorities, milestoneEntities);
+	}, [feedbackOnly, availablePriorities, displayTasks, milestoneEntities, sortColumn, sortDirection]);
 
 	const currentCount = sortedDisplayTasks.length;
 	// Share a slot sized for the largest visible count. Keep the existing 3rem through 99/99;
@@ -579,6 +587,11 @@ const TaskList: React.FC<TaskListProps> = ({
 							menuId="task-list-labels-menu"
 						/>
 
+						<button type="button" aria-pressed={feedbackOnly}
+							onClick={() => syncUrl(statusFilter, excludedStatusFilter, priorityFilter, labelFilter, milestoneFilter, !feedbackOnly)}
+							className={`shrink-0 rounded-lg border px-3 py-2 text-sm ${feedbackOnly ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"}`}>
+							{t("Needs feedback")}
+						</button>
 					</div>
 
 					<div className="flex items-center gap-3 flex-shrink-0">
@@ -594,7 +607,7 @@ const TaskList: React.FC<TaskListProps> = ({
 								</svg>{t("Clean Up")}</button>
 						)}
 
-							{hasActiveFilters && (
+							{(hasActiveFilters || feedbackOnly) && (
 								<button
 									type="button"
 									onClick={handleClearFilters}
@@ -619,10 +632,10 @@ const TaskList: React.FC<TaskListProps> = ({
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
 					</svg>
 					<h3 className="mt-2 text-sm font-medium text-gray-900 dark:text-white">
-						{hasActiveFilters ? t("No tasks match the current filters") : t("No tasks")}
+						{hasActiveFilters || feedbackOnly ? t("No tasks match the current filters") : t("No tasks")}
 					</h3>
 					<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-						{hasActiveFilters
+						{hasActiveFilters || feedbackOnly
 							? t("Try adjusting your search or clearing filters to see more tasks.")
 							: t("Get started by creating a new task.")}
 					</p>
@@ -697,6 +710,7 @@ const TaskList: React.FC<TaskListProps> = ({
 													>
 														{task.title}
 													</button>
+													<OpenQuestionsMark task={task} compact />
 													{isFromOtherBranch && task.branch && (
 														<span
 															className="inline-flex shrink-0 items-center rounded-circle bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"

@@ -16,7 +16,9 @@ function buildDocumentText(document: Document, options?: { includeContent?: bool
 		...(document.archived ? [ARCHIVED_DOCUMENT_NOTICE, ""] : []),
 		`Document ${document.id} - ${document.title}`,
 		`Type: ${document.type}`,
+		...(document.supersededBy ? [`Superseded by: ${document.supersededBy}`] : []),
 		...(document.decisionStatus ? [`Decision status: ${document.decisionStatus}`] : []),
+		...(document.sourceQuestion ? [`Source: ${document.sourceQuestion.taskId} Q${document.sourceQuestion.index}`] : []),
 		`Path: ${document.path ?? "(unknown)"}`,
 		`Created: ${formatUtcDateForDisplay(document.createdDate, { appendUtcLabel: true })}`,
 	];

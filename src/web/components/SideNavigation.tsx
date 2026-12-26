@@ -596,6 +596,22 @@ const SideNavigation = memo(function SideNavigation({
 					</div>
 				)}
 				
+				<div className={isCollapsed ? "px-2 pt-3" : "px-4 pt-4"}>
+					<NavLink to="/" end title={t("Project overview")} aria-label={t("Project overview")}
+						className={({isActive}) => `flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isCollapsed ? "justify-center" : "gap-3"} ${isActive ? "bg-blue-50 text-blue-600 dark:bg-blue-600/20 dark:text-blue-400" : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"}`}>
+						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+						{!isCollapsed && t("Project overview")}
+					</NavLink>
+				</div>
+				<div className={isCollapsed ? "px-2 pt-1" : "px-4 pt-1"}>
+					<NavLink to="/decisions" title={t("Decisions")} aria-label={t("Decisions")}
+						className={({ isActive }) => `flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isCollapsed ? "justify-center" : "gap-3"} ${isActive ? "bg-blue-50 text-blue-600 dark:bg-blue-600/20 dark:text-blue-400" : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"}`}>
+						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+							<path d="M12 3 3 7l9 4 9-4-9-4ZM3 12l9 4 9-4M3 17l9 4 9-4" />
+						</svg>
+						{!isCollapsed && <>{t("Decisions")}{countBadge("Decisions", isLoading ? undefined : docs.filter(d => d.type === "decision" && !d.archived).length, Boolean(error))}</>}
+					</NavLink>
+				</div>
 				{/* Task loading only changes the count; navigation remains stable. */}
 				{!isCollapsed && (
 					<div className="px-4 py-4">

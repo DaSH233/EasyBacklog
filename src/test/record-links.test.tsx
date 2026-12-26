@@ -54,6 +54,11 @@ describe("record links", () => {
 		expect(Array.from(render(source).querySelectorAll("a")).map((a) => a.getAttribute("href"))).toEqual(["/elsewhere"]);
 		expect(buildRecordBacklinks([{ ...task, description: source }]).size).toBe(0);
 	});
+	it("links decisions from compact task rows even without any task text", () => {
+		const row = { ...task, description: undefined, rowSummary: { acceptance: null, decisionReferences: ["DOC-01"] } };
+		expect(buildRecordBacklinks([row]).get("doc-1")).toHaveLength(1);
+	});
+
 	it("does not guess titles for ambiguous canonical IDs", () => {
 		expect(buildRecordLinkIndex([...docs, { id: "DOC-1", title: "Duplicate" }]).has("doc-1")).toBe(false);
 	});

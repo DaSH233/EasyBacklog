@@ -29,6 +29,38 @@ describe("CLI Integration", () => {
 			await initializeTestProject(core, "Doc Test Project");
 		});
 
+		it("records and clears replacement decision IDs without changing the original Markdown", async () => {
+			const core = new Core(TEST_DIR);
+			const older = await core.createDocumentFromInput({ title: "Older", type: "decision", content: "Original text" });
+			const newer = await core.createDocumentFromInput({
+				title: "Newer",
+				type: "decision",
+				decisionStatus: "accepted",
+			});
+			await $`bun ${CLI_PATH} doc update ${older.id} --superseded-by ${newer.id}`.cwd(TEST_DIR).quiet();
+			expect(await core.getDocument(older.id)).toMatchObject({
+				decisionStatus: "superseded",
+				supersededBy: newer.id,
+				rawContent: "Original text",
+			});
+			const view = await $`bun ${CLI_PATH} doc view ${older.id} --plain`.cwd(TEST_DIR).quiet().text();
+			expect(view).toContain(`superseded_by: ${newer.id}`);
+			await expect(core.updateDocumentFromInput({ id: newer.id, supersededBy: older.id })).rejects.toThrow("cycle");
+			await expect(core.updateDocumentFromInput({ id: newer.id, supersededBy: newer.id })).rejects.toThrow("itself");
+			const other = await core.createDocumentFromInput({ title: "Guide", type: "guide" });
+			for (const invalid of [other.id, "doc-999"])
+				await expect(core.updateDocumentFromInput({ id: older.id, supersededBy: invalid })).rejects.toThrow(
+					"decision document",
+				);
+			await expect(core.updateDocumentFromInput({ id: other.id, supersededBy: newer.id })).rejects.toThrow(
+				"decision document",
+			);
+			expect(
+				(await core.updateDocumentFromInput({ id: older.id, decisionStatus: "accepted" })).supersededBy,
+			).toBeUndefined();
+			expect(await core.getDocumentViewText(older.id)).not.toContain("superseded_by");
+		});
+
 		it("creates documents with multiline content through the shared creation path", async () => {
 			const content = "# 中文指南\n\nFirst paragraph.\n\n- One\n- Two";
 			await $`bun ${CLI_PATH} doc create Guide --content ${content} -t guide -p guides`.cwd(TEST_DIR).quiet();

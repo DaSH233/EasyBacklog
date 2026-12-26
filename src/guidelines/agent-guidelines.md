@@ -677,7 +677,8 @@ If single quotes are not practical in your shell, escape each literal backtick b
 
 ### Comments Formatting
 
-- Use comments for task discussion, review notes, questions, and handoff context that should remain visible to humans and agents.
+- Record questions requiring answers with `backlog task ask {{TASK_ID:123}} "Which time zone?"`. Find them with `backlog task list --needs-feedback --plain`. Read the question number in the task before recording a known answer with `backlog task answer {{TASK_ID:123}} 1 "Use UTC."`.
+- Use comments for task discussion, review notes, and handoff context that should remain visible to humans and agents.
 - Comments are append-only via `backlog task edit <id> --comment "..."`; include `--comment-author @name` when attribution is useful.
 - Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters.
 - Do not use comments as the primary execution log; use Implementation Notes for progress and Final Summary for the PR description.
@@ -781,7 +782,10 @@ backlog doc delete doc-1
 
 - Document paths are relative to `backlog/docs/`; absolute paths and `..` traversal are rejected.
 - Supported document types are `readme`, `guide`, `specification`, `other`, and `decision`. On creation, omitting content uses the selected type's template (default type `other`). Pass an empty string for a blank body. Updates preserve omitted content.
-- Create shared decisions with `backlog doc create "Title" --type decision`. Omit content for the template. Use `backlog doc update doc-1 --status accepted` to change only the status. The choices are `proposed` (default), `accepted`, `rejected`, and `superseded`. MCP document tools use `decisionStatus`. Changing to a different type clears this status.
+- Find shared decisions with `backlog decision list --status accepted --search "topic"`. Read `backlog decision view doc-1` and `backlog decision history doc-1` to check replacements and related tasks.
+- Start a proposal with `backlog decision create "Title"` or `backlog task promote-answer TASK-123 1`. Repeating promotion returns the linked decision. Link an existing decision with `backlog task edit TASK-123 --add-ref doc-1`.
+- For a confirmed choice, use `backlog decision accept doc-1`, `backlog decision reject doc-1` or `backlog decision supersede doc-1 --by doc-2`. The last command changes only the older decision.
+- Create shared decisions with `backlog doc create "Title" --type decision`. Omit content for the template. Use `backlog doc update doc-1 --status accepted` to change only the status. The choices are `proposed` (default), `accepted`, `rejected`, and `superseded`. MCP document tools use `decisionStatus`. Changing to a different type clears this status. Use `backlog doc update doc-1 --superseded-by doc-2` to link an older decision to its successor. The link reserves the successor ID even after deletion. Local tasks and drafts, including archived records, also reserve document IDs explicitly listed as `doc-N` in `references`.
 - Document IDs are global across the entire docs tree, including nested subfolders.
 - Archiving moves a document's file unchanged to the same relative path under `backlog/archive/docs/`. The ID stays reserved, so no new document receives it. An archived document leaves lists and search, stays viewable (`backlog doc view`, `document_view`), and is read-only: an update fails until it is restored.
 - Restoring moves the archived file back, unchanged, to the same relative path under `backlog/docs/`. The document keeps its ID and can be updated again.

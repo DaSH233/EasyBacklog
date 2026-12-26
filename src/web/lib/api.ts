@@ -1,4 +1,6 @@
+import type { DecisionAction, DecisionHistory } from "../../core/decisions.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
+import type { ProjectOverviewData } from "../../core/overview.ts";
 import type { TaskStatistics } from "../../core/statistics.ts";
 import type { TaskDetail } from "../../core/task-detail.ts";
 import type {
@@ -7,11 +9,13 @@ import type {
 	DocumentCreateInput,
 	DocumentUpdateInput,
 	Milestone,
+	PromoteAnswerInput,
 	SearchPriorityFilter,
 	SearchResult,
 	SearchResultType,
 	Task,
 	TaskStatus,
+	TaskUpdateInput,
 } from "../../types/index.ts";
 
 const API_BASE = "/api";
@@ -72,14 +76,15 @@ export interface TaskVacancyResponse {
 	cleanedTaskIds: string[];
 }
 
-export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "project"> & {
-	expectedRevision?: string;
-	milestone?: string | null;
-	dueDate?: string | null;
-	project?: string | null;
-	commentsAppend?: string[];
-	commentAuthor?: string;
-};
+export type TaskUpdateRequest = Pick<TaskUpdateInput, "askQuestion" | "answerQuestion"> &
+	Omit<Partial<Task>, "milestone" | "dueDate" | "project"> & {
+		expectedRevision?: string;
+		milestone?: string | null;
+		dueDate?: string | null;
+		project?: string | null;
+		commentsAppend?: string[];
+		commentAuthor?: string;
+	};
 
 export interface InitializationStatus {
 	initialized: boolean;
@@ -482,6 +487,26 @@ export class ApiClient {
 		return response.json();
 	}
 
+	async decisionHistory(id: string): Promise<DecisionHistory> {
+		return this.fetchJson<DecisionHistory>(`${API_BASE}/decisions/${encodeURIComponent(id)}/history`);
+	}
+
+	async changeDecision(doc: Document, action: DecisionAction, by?: string): Promise<Document> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(doc.id)}/${action}`, {
+			method: "POST",
+			body: JSON.stringify({ by, expectedRevision: doc.revision }),
+		});
+		return response.json();
+	}
+
+	async promoteAnswer(taskId: string, number: number, edits: PromoteAnswerInput): Promise<Document> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/promote-answer`, {
+			method: "POST",
+			body: JSON.stringify({ number, ...edits }),
+		});
+		return response.json();
+	}
+
 	async fetchDocs(): Promise<Document[]> {
 		const response = await fetch(`${API_BASE}/docs`);
 		if (!response.ok) {
@@ -625,6 +650,10 @@ export class ApiClient {
 			throw new Error(data.error || "Failed to archive milestone");
 		}
 		return response.json();
+	}
+
+	async fetchOverview(): Promise<ProjectOverviewData> {
+		return this.fetchJson<ProjectOverviewData>(`${API_BASE}/overview`);
 	}
 
 	async fetchStatistics(): Promise<

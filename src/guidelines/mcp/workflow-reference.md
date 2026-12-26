@@ -12,7 +12,7 @@ Read only for the operation you need. Core workflow and verification rules remai
 - `task_edit` accepts `definitionOfDoneAdd`, `definitionOfDoneRemove`, `definitionOfDoneCheck`, `definitionOfDoneUncheck` for **exceptional** task-level DoD updates only
 - `task_view` output includes the Definition of Done checklist with checked state
 
-- `task_list` — list tasks with optional filtering by status, configured task type, configured project, assignee (or `unassigned: true`), milestone, labels, search, `ready: true` for unblocked tasks, or limit
+- `task_list` — list tasks with optional filtering by status, configured task type, configured project, assignee (or `unassigned: true`), milestone, labels, search, `ready: true` for unblocked tasks, `needsFeedback: true` for unanswered questions, or limit
 - `task_search` — search tasks by title and description, or filter by configured task type, configured project, and project-root-relative `modifiedFiles` path substrings
 - `task_view` — read full task context (description, plan, notes, comments, final summary, acceptance criteria, Definition of Done)
 - `definition_of_done_defaults_get` — read project-level Definition of Done defaults from config
@@ -20,13 +20,18 @@ Read only for the operation you need. Core workflow and verification rules remai
 - `document_list` — list documents, including type, path, timestamps, and tags
 - `document_view` — view document metadata and markdown content
 - `document_create` — create a document with title, optional content, type, tags, and docs-directory-relative path. Omit content for the selected type's template (default type `other`) or pass an empty string for a blank document.
-- Set `decisionStatus` on decision documents only. Use `proposed` (default), `accepted`, `rejected`, or `superseded`. Pass only `id` and `decisionStatus` to `document_update` to keep the body intact.
+- Search `decision_list` by `status` and `search`. Use `decision_view` and `decision_history` with a document `id` to read a decision, trace replacements and check related tasks.
+- Use `decision_create` with `title` and optional `content` to propose a choice. `task_promote_answer` takes the task `id`, question `number` and optional `title` and `decision` overrides. It preserves the answer and returns the same decision on repeat calls. Use the document ID in task `references` to link an existing decision.
+- Use `decision_accept`, `decision_reject` or `decision_supersede` with a document `id` only for a confirmed choice. For `decision_supersede` pass the replacement ID in `by`. The replacement's status stays unchanged.
+- Set `decisionStatus` on decision documents only. Use `proposed` (default), `accepted`, `rejected`, or `superseded`. Pass only `id` and `decisionStatus` to `document_update` to keep the body intact. Set `supersededBy` to another decision document ID to mark the source superseded. Pass an empty string to unlink it. The link reserves the replacement ID even after deletion. Local tasks and drafts, including archived records, also reserve document IDs explicitly listed as `doc-N` in `references`.
 - `document_update` — update document content, optional title/type/tags, and optional docs-directory-relative path
 - `document_archive` moves a document's file unchanged to the same relative path under `backlog/archive/docs/`. The ID stays reserved. An archived document leaves `document_list` and `document_search`, stays viewable with `document_view`, and is read-only: `document_update` on it fails until it is restored. No task is changed; the result names the tasks and drafts whose documentation list names the moved file.
 - `document_restore` moves an archived document's file back, unchanged, to the same relative path under `backlog/docs/`. The document keeps its ID and can be updated again. A file already at that path is never replaced.
 - `document_delete` permanently removes an archived document's file and releases its ID once no other file and no committed file on any branch uses the number. Removing a document takes two steps: `document_archive`, then `document_delete`. Delete works only on an archived document and asks no question. No task is changed; the result names the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived.
 - `document_search` — search documents using the shared fuzzy index
 - `task_create` — create new tasks with description and acceptance criteria; DoD fields are for **exceptional** task-level overrides only (`definitionOfDoneAdd`, `disableDefinitionOfDoneDefaults`)
+- `task_ask` — add a numbered question to a task with `id`, `body` and optional `author`.
+- `task_answer` — answer an open question with `id`, `number`, `body` and optional `author`. Read questions using `task_view`.
 - `task_edit` — update task metadata, status, plan, notes, comments (`commentsAppend` with optional `commentAuthor`), final summary, acceptance criteria, task-level Definition of Done (`definitionOfDoneAdd/Remove/Check/Uncheck`) for **exceptional** per-task updates, and dependencies
 - DoD is not acceptance criteria: acceptance criteria define scope/behavior, while DoD tracks completion hygiene
 - Comments are for discussion and review notes; Implementation Notes are for execution progress; Final Summary is the PR-style completion summary. Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters.

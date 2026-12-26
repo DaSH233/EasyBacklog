@@ -49,6 +49,9 @@ Humans and agents can run `backlog instructions` for workflow guides and `backlo
 | Create sub task | `backlog task create -p 14 "Add Login with Google"`|
 | Create (all options) | `backlog task create "Feature" -d "Description" -a @sara -s "To Do" -l auth --priority high --ac "Must work" --notes "Initial setup done" --dep task-1 --ref src/api.ts --doc docs/spec.md -p 14` |
 | List tasks  | `backlog task list [-s <status>] [-a <assignee>] [-p <parent>] [--labels <labels>] [--search <query>] [--limit <n>]` |
+| Ask a question | `backlog task ask task-7 "Which time zone?" --author @sam` |
+| Find open questions | `backlog task list --needs-feedback --plain` |
+| Answer Q1 | `backlog task answer task-7 1 "Use UTC." --author @alex` |
 | List filtered | `backlog task list --labels frontend,bug --search "login" --limit 10 --plain` |
 | List in windows | `backlog task list --max-count 20 --skip 20 --plain` |
 | Count tasks | `backlog task list --status "To Do" --count` |
@@ -245,6 +248,12 @@ backlog task create 'Document `backlog init` setup' \
 
 If single quotes are not practical in your shell, escape each literal backtick before running the command. Do not rely on EasyBacklog to sanitize accidental command output after substitution.
 
+### Task questions
+
+Use `task ask` when you need an explicit answer. `task view <id> --plain` shows the question numbers. Each question accepts one answer. Append a new question for a follow-up. Both commands accept an optional `--author` and store Markdown in the task’s Questions & answers section. A question changes neither the workflow status nor dependency readiness. Task list JSON includes `needsFeedback` and `openQuestionCount`. Detail JSON adds `questions`, each with its number in `index` and an `answer` or `null`. Task search includes questions and answers.
+
+In the interactive task list, press U to filter tasks awaiting feedback or W to ask or answer. Use Ctrl+S to submit. The board also supports U.
+
 ## Milestone Management
 
 Milestones are managed through milestone files. Use CLI commands instead of editing milestone markdown directly so IDs, filenames, task references, and archive state stay consistent.
@@ -350,6 +359,7 @@ Dependents (2 direct, 2 total):
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
+| Overview in plain text | `backlog overview --plain` (board progress, open questions, current, ready, blocked and completed tasks, proposed decisions and drafts) |
 | Project overview | `backlog overview` (interactive TUI showing project statistics) |
 
 ## Web Interface
@@ -358,6 +368,8 @@ Dependents (2 direct, 2 total):
 |-------------|------------------------------------------------------|
 | Web interface | `backlog browser` (launches the local-machine-only web UI on `127.0.0.1:6420`) |
 | Web custom port | `backlog browser --port 8080 --no-open` |
+
+The home page opens the project overview. Follow the project name to return home, `/board` for the board, or `/tasks?needsFeedback=true` for open questions.
 
 The Web UI listens only on `127.0.0.1`; it is not reachable from other devices on the LAN or VPN.
 
@@ -398,9 +410,30 @@ Use `--type decision` for a choice shared across tasks. With no `--content`, cre
 
 Use `--status proposed|accepted|rejected|superseded` on create or update. New decisions default to `proposed`. The status is stored in `decision_status` in the Markdown frontmatter. `doc list --plain` and `doc search` show it. Updating only the status preserves the body. Changing an existing document to a decision preserves its text and ID. Changing it to another type removes the decision status. Other types do not accept `--status`.
 
+Use `backlog doc update doc-1 --superseded-by doc-2` to set the older decision to `superseded` and store the replacement ID in `superseded_by`. The new decision must exist and be active. Self-links and cycles are rejected. An empty string clears the link and leaves the status alone. Leaving the superseded state or changing the document type also clears the link. The web view derives reverse links from active decisions. If a replacement is deleted, its ID stays reserved while an active or archived decision still names it in `superseded_by`.
+
+### Reviewing decisions
+
+The Decisions page (`/decisions`), `backlog decision` and the document commands share the same Markdown documents and `doc-…` IDs. Use the IDs returned by your project in place of these examples.
+
+```bash
+backlog decision list --status accepted --search "UTC" --json
+backlog decision view doc-1
+backlog decision create "Use UTC for exports"
+backlog decision accept doc-2
+backlog decision supersede doc-1 --by doc-2
+backlog decision history doc-1
+```
+
+- `list` searches active decisions by ID, title, body, tags and source task. `history` follows replacements in both directions, shows tasks linked to the selected record and reports a current decision only if the final record is accepted and active. A missing replacement is reported explicitly.
+- `create` starts a proposal. Supply `--content` to replace the template. Use `accept`, `reject` or `supersede … --by …` only for an explicitly confirmed choice. Superseding a record leaves the replacement's status unchanged.
+- `backlog task promote-answer TASK-1 2` creates a proposal from the second question and its recorded answer. Optional `--title` and `--decision` override the suggested text. The source question stays intact. Repeating the operation returns the existing decision, even if archived.
+- To associate an existing decision, use `backlog task create "Update exports" --ref doc-2` or `backlog task edit TASK-1 --add-ref doc-2`. Use the decision's document ID in `references`. Explicit `doc-N` references in local tasks and drafts, including archived records, reserve that number even after the document is deleted.
+- These decision commands and `task promote-answer` support `--json`. Read commands also support `--plain`.
+
 ### Migrating legacy decision records
 
-Standalone `decision` commands, decision search results, and decision browser routes are no longer available. Record task-specific choices in implementation notes. For a shared decision, use the document commands and its original status when supported.
+The current `decision` commands operate on decision documents. Legacy standalone IDs and `/decisions/<legacy-id>` links do not resolve to new documents. Preserve the original status when migrating a shared decision.
 
 ```bash
 backlog doc create "Database choice" --path decisions --type decision --status accepted --content "Original Markdown here"

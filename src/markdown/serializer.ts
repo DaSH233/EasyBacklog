@@ -10,6 +10,7 @@ import {
 	getStructuredSections,
 	updateStructuredSections,
 } from "./structured-sections.ts";
+import { writeTaskQuestions } from "./task-questions.ts";
 
 function normalizeOptionalText(value: string | undefined): string | undefined {
 	const trimmed = value?.trim();
@@ -121,6 +122,8 @@ export function serializeTask(task: Task, originalContent = ""): string {
 		contentBody = updateTaskFinalSummary(contentBody, task.finalSummary);
 	}
 
+	if (task.questions) contentBody = writeTaskQuestions(contentBody, task.questions);
+
 	const serialized = stringifyFrontmatter(contentBody, frontmatter, originalContent);
 	// Ensure there's a blank line between frontmatter and content
 	return serialized.replace(/^(---\n(?:.*\n)*?---)\n(?!$)/, "$1\n\n");
@@ -130,7 +133,9 @@ export function serializeDocument(document: Document, originalContent = ""): str
 	// Claim this key only on decision records, including when converting one back to a regular document.
 	const wasDecision =
 		document.type !== "decision" &&
-		originalContent.includes("decision_status") &&
+		(originalContent.includes("decision_status") ||
+			originalContent.includes("superseded_by") ||
+			originalContent.includes("source_question")) &&
 		parseMarkdown(originalContent).frontmatter.type === "decision";
 	const frontmatter = {
 		id: document.id,
@@ -138,6 +143,12 @@ export function serializeDocument(document: Document, originalContent = ""): str
 		type: document.type,
 		...((document.type === "decision" || wasDecision) && {
 			decision_status: documentDecisionStatus(document.type, document.decisionStatus),
+			superseded_by: document.type === "decision" ? document.supersededBy : undefined,
+			source_question:
+				document.type === "decision" && document.sourceQuestion
+					? `${document.sourceQuestion.taskId}#q${document.sourceQuestion.index}`
+					: undefined,
+			source_question_date: document.type === "decision" ? document.sourceQuestion?.askedAt : undefined,
 		}),
 		created_date: document.createdDate,
 		updated_date: document.updatedDate || undefined,

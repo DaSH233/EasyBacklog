@@ -9,6 +9,7 @@ import { Command, type OptionValues } from "commander";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
 import { type CompletionInstallResult, installCompletion, registerCompletionCommand } from "./commands/completion.ts";
 import { configureAdvancedSettings } from "./commands/configure-advanced-settings.ts";
+import { registerDecisionCommands } from "./commands/decisions.ts";
 import {
 	addHelpSchema,
 	choiceType,
@@ -1959,7 +1960,7 @@ function getTaskReadOutputMode(options: ReadOutputOptions): ReadOutputMode | nul
 }
 
 taskCmd.hook("preSubcommand", (command, subcommand) => {
-	if (command.opts().json && !["list", "view"].includes(subcommand.name())) {
+	if (command.opts().json && !["list", "view", "promote-answer"].includes(subcommand.name())) {
 		// Reported by the subcommand, like any other option it does not accept.
 		subcommand.error("error: unknown option '--json'", { code: "commander.unknownOption", exitCode: 1 });
 	}
@@ -2593,7 +2594,9 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 		const scoreText = formatScore(result.score);
 		const pathText = document.path ?? "(unknown)";
 		const tagsText = formatDocumentSearchTags(document);
-		const statusText = document.decisionStatus ? `, status: ${document.decisionStatus}` : "";
+		const statusText = document.decisionStatus
+			? `, status: ${document.decisionStatus}${document.supersededBy ? ` → ${document.supersededBy}` : ""}`
+			: "";
 		console.log(
 			`  ${document.id} - ${document.title} (path: ${pathText}, type: ${document.type}${statusText}, tags: ${tagsText})${scoreText}`,
 		);
@@ -2657,6 +2660,7 @@ async function runTaskList(
 		return;
 	}
 	const baseFilters: TaskListFilter = {};
+	if (options.needsFeedback) baseFilters.needsFeedback = true;
 	if (options.status) {
 		baseFilters.status = parseDelimitedStringList(options.status) ?? options.status;
 	}
@@ -2829,6 +2833,7 @@ async function runTaskList(
 	if (options.assignee) activeFilters.push(`Assignee: ${options.assignee}`);
 	if (options.unassigned) activeFilters.push("Unassigned");
 	if (options.ready) activeFilters.push("Ready");
+	if (options.needsFeedback) activeFilters.push("Needs feedback");
 	if (parentId) {
 		activeFilters.push(`Parent: ${parentDisplayId}`);
 	}
@@ -2868,6 +2873,7 @@ async function runTaskList(
 		parentTaskId?: string;
 		limit?: number;
 		ready?: boolean;
+		needsFeedback?: boolean;
 	} = {
 		status: baseFilters.status,
 		excludeStatus: Array.isArray(baseFilters.excludeStatus) ? baseFilters.excludeStatus : undefined,
@@ -2888,6 +2894,7 @@ async function runTaskList(
 		parentTaskId: parentId,
 		limit: taskLimit,
 		ready: options.ready,
+		needsFeedback: options.needsFeedback,
 	};
 	if (searchQuery) {
 		initialUnifiedFilter.searchQuery = searchQuery;
@@ -2981,6 +2988,7 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 			description: "Require every listed label; repeat --labels or use label1,label2",
 		},
 		{ name: "search", type: "String", description: "Search task title, description, notes, comments, and metadata" },
+		{ name: "needs-feedback", type: "Boolean", description: "Only tasks with unanswered questions" },
 		{ name: "ready", type: "Boolean", description: "Only show unblocked tasks with all dependencies completed" },
 		{ name: "limit", type: "Positive integer", description: "Maximum tasks to display after sorting" },
 		{
@@ -3043,6 +3051,7 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 		createMultiValueAccumulator(),
 	)
 	.option("--search <query>", "search task title, description, notes, comments, and metadata")
+	.option("--needs-feedback", "only tasks with unanswered questions")
 	.option("--ready", "only show unblocked tasks with all dependencies completed")
 	.option("--limit <number>", "limit tasks displayed after sorting")
 	.option("--sort <field>", `sort tasks by field (${TASK_SORT_FIELD_LIST}); default: ordinal, then priority, then ID`);
@@ -3930,8 +3939,58 @@ configureEditCommand(taskEditCommand).action(async (taskIds: string[] | undefine
 
 // Note: Implementation notes appending is handled via `task edit --append-notes` only.
 
+const questionAuthorField = { name: "author", type: "String", description: "Name to record on this entry" };
+
+addHelpSchema(taskCmd.command("ask <taskId> <question>"), {
+	required: [
+		{ name: "taskId", type: "Task ID", description: "Task to ask about" },
+		{ name: "question", type: "Markdown", description: "Question to add to the task body" },
+	],
+	optional: [questionAuthorField],
+	writes: "Adds a numbered question to the task body. Find unanswered questions with task list --needs-feedback.",
+	output: "Task ID and question number",
+	examples: ['backlog task ask {{TASK_ID:1}} "Which time zone should exports use?" --author @sam'],
+})
+	.description("ask a numbered question on a task")
+	.option("--author <name>", "name to record with the question")
+	.action(async (id: string, body: string, options: { author?: string }) => {
+		const core = new Core(await requireProjectRoot());
+		const task = await core.updateTaskFromInput(id, { askQuestion: { body, author: options.author } }, undefined, {
+			includeCrossBranch: false,
+		});
+		console.log(`Asked Q${task.questions?.at(-1)?.index} on ${task.id}.`);
+	});
+
+addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
+	required: [
+		{ name: "taskId", type: "Task ID", description: "Task holding the question" },
+		{ name: "number", type: "Positive integer", description: "Question number shown by task view --plain" },
+		{ name: "answer", type: "Markdown", description: "Answer to record under the question" },
+	],
+	optional: [questionAuthorField],
+	writes: "Records one answer to an open question. After the last answer the task leaves Needs feedback.",
+	output: "Task ID and answered question number",
+	examples: ['backlog task answer {{TASK_ID:1}} 1 "Use UTC." --author @alex'],
+})
+	.description("answer an open task question")
+	.option("--author <name>", "name to record with the answer")
+	.action(async (id: string, number: string, body: string, options: { author?: string }) => {
+		const index = parsePositiveIntegerOption(number, "Question number", "backlog task answer --help");
+		if (index === null) return;
+		const core = new Core(await requireProjectRoot());
+		const task = await core.updateTaskFromInput(
+			id,
+			{ answerQuestion: { index, body, author: options.author } },
+			undefined,
+			{
+				includeCrossBranch: false,
+			},
+		);
+		console.log(`Answered Q${index} on ${task.id}.`);
+	});
+
 addHelpSchema(taskCmd.command("view <taskId>"), {
-	reads: "Task metadata, description, plan, notes, comments, final summary, AC, and DoD",
+	reads: "Task metadata, description, plan, notes, questions and answers, comments, final summary, AC, and DoD",
 	required: [{ name: "taskId", type: "Task ID", description: "Task to display" }],
 	optional: [
 		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
@@ -4804,6 +4863,8 @@ boardCmd
 		}
 	});
 
+registerDecisionCommands(program, taskCmd, async () => new Core(await requireProjectRoot()));
+
 const docCmd = program.command("doc");
 const decisionStatusHelp = {
 	name: "status",
@@ -4821,6 +4882,11 @@ addHelpSchema(docCmd.command("create <title>"), {
 		},
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
 		decisionStatusHelp,
+		{
+			name: "superseded-by",
+			type: "Document ID",
+			description: "Mark this decision superseded by another decision document. Use an empty string to unlink.",
+		},
 		{ name: "plain", type: "Boolean", description: "Use plain text output" },
 		{
 			name: "content",
@@ -4839,6 +4905,7 @@ addHelpSchema(docCmd.command("create <title>"), {
 	.option("-p, --path <path>")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
 	.option("--status <status>", decisionStatusHelp.description)
+	.option("--superseded-by <docId>", "replacement decision document ID (empty to clear)")
 	// Accepted so agent guidance that always passes --plain works; create output is already plain text.
 	.option("--plain", "use plain text output")
 	.action(async (title: string, options) => {
@@ -4848,6 +4915,7 @@ addHelpSchema(docCmd.command("create <title>"), {
 			title: title as string,
 			type: (options.type || "other") as DocType["type"],
 			decisionStatus: options.status,
+			supersededBy: options.supersededBy,
 			path: options.path,
 			content: options.content,
 		});
@@ -4865,6 +4933,11 @@ addHelpSchema(docCmd.command("update <docId>"), {
 		{ name: "path", type: "Docs-relative path", description: "Move document under backlog/docs" },
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
 		decisionStatusHelp,
+		{
+			name: "superseded-by",
+			type: "Document ID",
+			description: "Mark this decision superseded by another decision document. Use an empty string to unlink.",
+		},
 		{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
 	],
 	writes: "Updates document content, metadata, or docs-relative path",
@@ -4881,6 +4954,7 @@ addHelpSchema(docCmd.command("update <docId>"), {
 	.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
 	.option("--status <status>", decisionStatusHelp.description)
+	.option("--superseded-by <docId>", "replacement decision document ID (empty to clear)")
 	.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
 	.action(async (docId: string, options) => {
 		const cwd = await requireProjectRoot();
@@ -4891,6 +4965,7 @@ addHelpSchema(docCmd.command("update <docId>"), {
 			content: options.content,
 			type: options.type,
 			decisionStatus: options.status,
+			supersededBy: options.supersededBy,
 			path: options.path,
 			...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
 		});
@@ -4976,7 +5051,9 @@ addListWindowOptions(docListCommand)
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		const docs = (await core.filesystem.listDocuments()).map((doc) =>
-			doc.decisionStatus ? { ...doc, title: `${doc.title} [${doc.decisionStatus}]` } : doc,
+			doc.decisionStatus
+				? { ...doc, title: `${doc.title} [${doc.decisionStatus}]${doc.supersededBy ? ` → ${doc.supersededBy}` : ""}` }
+				: doc,
 		);
 
 		// Plain text output for non-interactive environments
@@ -6042,8 +6119,9 @@ program
 // Overview command for statistics
 program
 	.command("overview")
-	.description("display project statistics and metrics")
-	.action(async () => {
+	.description("display project statistics or a plain summary of tasks, open questions, decisions and drafts")
+	.option("--plain", "show the project overview without opening the terminal UI")
+	.action(async (options) => {
 		try {
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
@@ -6055,7 +6133,8 @@ program
 			}
 
 			// Import and run the overview command
-			const { runOverviewCommand } = await import("./commands/overview.ts");
+			const { runOverviewCommand, printProjectOverview } = await import("./commands/overview.ts");
+			if (isPlainRequested(options)) return await printProjectOverview(core);
 			await runOverviewCommand(core);
 		} catch (err) {
 			reportCommandFailure("Failed to display project overview", err);

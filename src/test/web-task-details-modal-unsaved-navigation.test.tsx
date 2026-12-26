@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -7,6 +7,7 @@ import type { Task } from "../types/index.ts";
 import { TaskDetailsModal } from "../web/components/TaskDetailsModal";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
+import { apiClient } from "../web/lib/api";
 import { setNativeInputValue } from "./react-dom-input.ts";
 
 let activeRoot: Root | null = null;
@@ -184,6 +185,98 @@ afterEach(() => {
 });
 
 describe("Task details modal navigation with unsaved edits", () => {
+	it("keeps a selected decision reference when submitting a new task", async () => {
+		const onSubmit = mock(async (_input: Partial<Task>) => {});
+		const container = await renderModal(undefined, {
+			onSubmit,
+			decisions: [
+				{
+					id: "doc-1",
+					type: "decision",
+					title: "Use UTC",
+					rawContent: "",
+					decisionStatus: "accepted",
+					createdDate: task.createdDate,
+				},
+			],
+		});
+		await typeInto(container.querySelector<HTMLInputElement>('input[placeholder="Enter task title"]')!, "Export dates");
+		const select = container.querySelector<HTMLSelectElement>('select[aria-label="Link decision"]')!;
+		await act(async () => {
+			select.value = "doc-1";
+			select.dispatchEvent(new window.Event("change", { bubbles: true }));
+		});
+		await click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Create")!);
+		expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ title: "Export dates", references: ["doc-1"] });
+	});
+
+	it("proposes the recorded answer once with an editable title and links back to the document", async () => {
+		const promote = spyOn(apiClient, "promoteAnswer").mockResolvedValue({
+			id: "doc-5",
+			title: "Export in UTC",
+			type: "decision",
+			rawContent: "UTC",
+			createdDate: task.createdDate,
+			decisionStatus: "proposed",
+		});
+		try {
+			const container = await renderModal({
+				...task,
+				revision: "r1",
+				questions: [
+					{
+						index: 1,
+						body: "Zone?",
+						createdDate: task.createdDate,
+						answer: { body: "UTC", createdDate: task.createdDate },
+					},
+				],
+			});
+			const button = (text: string) =>
+				Array.from(container.querySelectorAll("button")).find((b) => b.textContent === text);
+			await click(button("Create decision from answer")!);
+			const title = container.querySelector<HTMLInputElement>('input[aria-label="Decision title"]')!;
+			expect(title.value).toBe("Zone?");
+			expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Decision text"]')?.value).toBe("UTC");
+			await typeInto(title, "Export in UTC");
+			await click(button("Create proposed decision")!);
+			expect(promote).toHaveBeenCalledWith(task.id, 1, {
+				title: "Export in UTC",
+				decision: "UTC",
+				expectedRevision: "r1",
+			});
+			expect(container.querySelector('a[href="/documentation/doc-5"]')).toBeTruthy();
+			expect(button("Create decision from answer")).toBeUndefined();
+		} finally {
+			promote.mockRestore();
+		}
+	});
+
+	it("protects a pending answer in preview and does not allow a second answer", async () => {
+		const container = await renderModal({
+			...task,
+			questions: [
+				{ index: 1, body: "Format?", createdDate: task.createdDate },
+				{
+					index: 2,
+					body: "Zone?",
+					createdDate: task.createdDate,
+					answer: { body: "UTC", createdDate: task.createdDate },
+				},
+			],
+		});
+		const prompts = declineOnConfirm();
+		const answer = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Answer Q1");
+		expect(answer).toBeTruthy();
+		expect(container.textContent).not.toContain("Answer Q2");
+		await click(answer!);
+		const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Answer Q1"]')!;
+		await typeInto(input, "ISO 8601");
+		await click(container.querySelector('button[aria-label="Close modal"]')!);
+		expect(prompts).toHaveLength(1);
+		expect(input.value).toBe("ISO 8601");
+	});
+
 	it("keeps the editor open when a dependency chip is clicked and the discard prompt is declined", async () => {
 		const container = await mountModal();
 		await startEditingWithUnsavedChanges(container);

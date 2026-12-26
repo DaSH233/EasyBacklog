@@ -125,6 +125,18 @@ describe("TUI acceptance-criteria progress", () => {
 		expect(rendered(rows[0] ?? "")).not.toBe(rendered(rows[1] ?? ""));
 	});
 
+	it("aligns feedback badges on the board and task list", () => {
+		const tasks = [
+			makeTask({ id: "BACK-1", questions: [{ body: "When?", index: 1, createdDate: "2026-07-01" }] }),
+			makeTask({ id: "BACK-2" }),
+		];
+		for (const rows of [renderBoardColumn(tasks), renderList(tasks)]) {
+			expect(rendered(rows[0] ?? "")).toContain("?1 BACK-1");
+			expect(rendered(rows[1] ?? "")).not.toContain("?1");
+			expect(new Set(rows.map(idColumn)).size).toBe(1);
+		}
+	});
+
 	it("charges a render only for the columns something on it fills", () => {
 		// Board columns already name the status, so a column where no row has criteria spends
 		// nothing on a prefix, and single-digit counts never pay for the three-digit case.

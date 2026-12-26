@@ -3,6 +3,7 @@ import React from 'react';
 import { type Task } from '../../types';
 import { formatPriorityLabel } from '../../utils/priority-config';
 import { getAcceptanceCriteriaProgressCounts } from "../../utils/checklist-progress";
+import OpenQuestionsMark from './OpenQuestionsMark';
 import AcceptanceCriteriaProgress from './AcceptanceCriteriaProgress';
 import StoredDate from './StoredDate';
 import ProjectBadge from './ProjectBadge';
@@ -236,6 +237,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
             <TaskTypeBadge type={task.type} availableTypes={availableTypes} className="min-w-0" />
             <ProjectBadge project={task.project} availableProjects={availableProjects} className="min-w-0" />
           </div>
+          <OpenQuestionsMark task={task} />
           {(acceptanceCriteriaProgress || priorityBadge) && (
             <div className="ml-auto flex shrink-0 items-center gap-2">
               <AcceptanceCriteriaProgress task={task} density="card" />
