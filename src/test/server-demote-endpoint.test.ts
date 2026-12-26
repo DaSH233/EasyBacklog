@@ -58,6 +58,41 @@ afterEach(async () => {
 });
 
 describe("BacklogServer demote endpoint", () => {
+	it("returns the preview without mutating, then checks the reviewed revision", async () => {
+		const url = `http://127.0.0.1:${serverPort}/api/tasks/TASK-1/demote`;
+		const preview = await (await fetch(url)).json();
+		expect(preview.affected).toEqual([]);
+		await core.createTaskFromInput({ title: "Dependent", dependencies: ["TASK-1"] });
+		const stale = await fetch(url, { method: "POST", body: JSON.stringify({ expectedImpact: preview.revision }) });
+		expect(stale.status).toBe(409);
+		expect(await core.filesystem.listDrafts()).toHaveLength(0);
+	});
+
+	it("checks preview revisions on status edits and archived deletion as well", async () => {
+		const base = `http://127.0.0.1:${serverPort}/api`;
+		const status = (expectedImpact: string) =>
+			fetch(`${base}/tasks/TASK-1`, {
+				method: "PUT",
+				body: JSON.stringify({ status: "Draft", expectedImpact }),
+			});
+		expect((await status("stale")).status).toBe(409);
+		const { revision } = await (await fetch(`${base}/tasks/TASK-1/demote`)).json();
+		const demoted = await status(revision);
+		expect(await demoted.json()).toMatchObject({ oldId: "TASK-1", newId: "DRAFT-1" });
+		const { task: a } = await core.createTaskFromInput({ title: "Example" });
+		const { task: b } = await core.createTaskFromInput({ title: "Dependent", dependencies: [a.id] });
+		await core.archiveTask(a.id, false);
+		const path = `${base}/archive/tasks/${a.id}`;
+		const preview = await (await fetch(path)).json();
+		expect(preview.affected[0]?.id).toBe(b.id);
+		const remove = (expectedImpact: string) =>
+			fetch(path, {
+				method: "DELETE",
+				body: JSON.stringify({ confirmed: true, expectedImpact }),
+			});
+		expect((await remove("stale")).status).toBe(409);
+		expect(await (await remove(preview.revision)).json()).toMatchObject({ success: true, cleanedTaskIds: [b.id] });
+	});
 	it("moves an active task through the canonical Core demotion", async () => {
 		const beforeSearch = (await fetch(`http://127.0.0.1:${serverPort}/api/search`).then((result) =>
 			result.json(),
@@ -67,7 +102,7 @@ describe("BacklogServer demote endpoint", () => {
 		const response = await fetch(`http://127.0.0.1:${serverPort}/api/tasks/TASK-1/demote`, { method: "POST" });
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ success: true, cleanedTaskIds: [] });
+		expect(await response.json()).toMatchObject({ success: true, newId: "DRAFT-1", cleanedTaskIds: [] });
 		expect(await core.filesystem.loadTask("TASK-1")).toBeNull();
 
 		const drafts = await core.filesystem.listDrafts();

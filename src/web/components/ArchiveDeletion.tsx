@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import type { TaskRemovalPreview } from "../../types";
+import { apiClient } from "../lib/api";
+import { removalLines } from "../lib/removal-preview";
 import Modal from "./Modal";
 import { useTranslation } from "../contexts/LanguageContext";
 type Row = { id: string; title: string };
@@ -25,13 +28,34 @@ export function useArchiveDeletion(
 	const selectedRows = rows.filter((row) => selected.includes(row.id));
 	const toggle = (id: string) =>
 		setSelected((current) => (current.includes(id) ? current.filter((value) => value !== id) : [...current, id]));
+	const [previews, setPreviews] = useState(new Map<string, TaskRemovalPreview>());
+	const reviewDelete = async (items: Row[]) => {
+		if (running.current) return;
+		running.current = true;
+		setBusy(true);
+		setMessage("");
+		try {
+			const impacts = new Map<string, TaskRemovalPreview>();
+			if (category === "tasks") {
+				for (const row of items) impacts.set(row.id, await apiClient.previewTaskRemoval(row.id, "delete"));
+			}
+			setPreviews(impacts);
+			setOperation("delete");
+			setConfirmation(items);
+		} catch (error) {
+			setMessage(error instanceof Error ? error.message : String(error));
+		} finally {
+			running.current = false;
+			setBusy(false);
+		}
+	};
 	const execute = async () => {
 		if (!confirmation || running.current) return;
 		running.current = true;
 		setBusy(true);
 		setMessage("");
 		const deleted: string[] = [];
-		const failures: string[] = [];
+		const notices: string[] = [];
 		for (const row of confirmation) {
 			try {
 				const path =
@@ -46,7 +70,7 @@ export function useArchiveDeletion(
 						? {
 								method: "DELETE",
 								headers: { "Content-Type": "application/json" },
-								body: JSON.stringify({ confirmed: true }),
+								body: JSON.stringify({ confirmed: true, expectedImpact: previews.get(row.id)?.revision }),
 							}
 						: { method: "POST" },
 				);
@@ -54,9 +78,12 @@ export function useArchiveDeletion(
 				if (!response.ok)
 					throw new Error(result.error || (operation === "delete" ? "Delete failed" : "Restore failed"));
 				deleted.push(row.id);
-				if (result.warning) failures.push(`${row.id}: ${result.warning}`);
+				if (result.cleanedTaskIds?.length) {
+					notices.push(t("Removed references to {task} from {tasks}", { task: row.id, tasks: result.cleanedTaskIds.join(", ") }));
+				}
+				if (result.warning) notices.push(`${row.id}: ${result.warning}`);
 			} catch (error) {
-				failures.push(`${row.id}: ${error instanceof Error ? error.message : String(error)}`);
+				notices.push(`${row.id}: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
 		setSelected((current) => current.filter((id) => !deleted.includes(id)));
@@ -64,12 +91,12 @@ export function useArchiveDeletion(
 		try {
 			if (deleted.length) await onDeleted(deleted);
 		} catch (error) {
-			failures.push(String(error));
+			notices.push(String(error));
 		}
 		setMessage(
 			[
 				t(operation === "delete" ? "Deleted {0} records" : "Restored {0} records", { "0": deleted.length }),
-				...failures,
+				...notices,
 			].join("\n"),
 		);
 		setBusy(false);
@@ -117,8 +144,7 @@ export function useArchiveDeletion(
 			disabled={busy || blocked}
 			onClick={(e) => {
 				e.stopPropagation();
-				setOperation("delete");
-				setConfirmation([row]);
+				void reviewDelete([row]);
 			}}
 			className="ml-2 px-3 py-1.5 text-xs rounded-md border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950 disabled:opacity-50"
 		>
@@ -130,8 +156,7 @@ export function useArchiveDeletion(
 			<button
 				disabled={busy || blocked || !selectedRows.length}
 				onClick={() => {
-					setOperation("delete");
-					setConfirmation(selectedRows);
+					void reviewDelete(selectedRows);
 				}}
 				className="px-3 py-2 text-sm border border-red-200 dark:border-red-800 rounded-md text-red-600 dark:text-red-400 disabled:opacity-50"
 			>
@@ -174,6 +199,9 @@ export function useArchiveDeletion(
 				{confirmation?.map((row) => (
 					<li key={row.id}>
 						{row.id} — {row.title}
+						{operation === "delete" && previews.has(row.id) && (
+							<div className="whitespace-pre-wrap">{removalLines(previews.get(row.id)!, t)}</div>
+						)}
 					</li>
 				))}
 			</ul>
