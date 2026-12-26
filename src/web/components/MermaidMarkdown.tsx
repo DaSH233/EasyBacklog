@@ -4,7 +4,7 @@ import { useTaskIdIndex, useRecordLinks } from "../contexts/TaskIdIndexContext";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin } from "../utils/task-id-links";
 
-import { createRecordLinkPlugin } from "../utils/record-links";
+import { createRecordLinkPlugin } from "../../markdown/record-links";
 
 interface Props {
 	source: string;

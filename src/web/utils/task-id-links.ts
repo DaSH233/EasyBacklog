@@ -1,29 +1,7 @@
 import type { Task } from "../../types/index.ts";
-import { canonicalTaskId } from "../../utils/task-id.ts";
+import { canonicalTaskId, type TaskIdIndex } from "../../utils/task-id.ts";
 
-/** Canonical task ID -> the task it identifies. */
-export type TaskIdIndex = Map<string, Task>;
-
-/**
- * Index tasks by canonical ID. Canonical collisions (BACK-1 and BACK-01 both loaded) are
- * dropped rather than resolved to the last writer, matching how route resolution refuses
- * to guess between ambiguous IDs.
- */
-export function buildTaskIdIndex(tasks: Task[]): TaskIdIndex {
-	const index: TaskIdIndex = new Map();
-	const seen = new Set<string>();
-	for (const task of tasks) {
-		const canonical = canonicalTaskId(task.id);
-		if (seen.has(canonical)) {
-			index.delete(canonical);
-			continue;
-		}
-		seen.add(canonical);
-		index.set(canonical, task);
-	}
-	return index;
-}
-
+export { buildTaskIdIndex, type TaskIdIndex } from "../../utils/task-id.ts";
 /** Resolve a task reference through the same canonical identity the markdown links use. */
 export function resolveTaskReference(index: TaskIdIndex, reference: string): Task | undefined {
 	return index.get(canonicalTaskId(reference));

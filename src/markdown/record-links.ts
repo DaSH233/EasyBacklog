@@ -1,8 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import type { Task } from "../../types/index.ts";
-import { decisionReferenceKey } from "../../utils/document-decision.ts";
-import { documentIdKey } from "../../utils/document-id.ts";
-import { buildTaskIdIndex } from "./task-id-links.ts";
+import type { Task } from "../types/index.ts";
+import { decisionReferenceKey } from "../utils/document-decision.ts";
+import { documentIdKey } from "../utils/document-id.ts";
 
 type RecordIdentity = { id: string; title: string };
 type Node = { type: string; value?: string; url?: string; children?: Node[] };
@@ -76,31 +75,34 @@ export function createRecordLinkPlugin(index: RecordLinkIndex) {
 		});
 }
 
-/** Resolve explicit decision references even for summary rows that omit Markdown. */
-export function buildRecordBacklinks(tasks: Task[]): Map<string, Task[]> {
-	const backlinks = new Map<string, Task[]>();
-	for (const task of buildTaskIdIndex(tasks).values()) {
-		const keys = new Set<string>();
-		for (const ref of task.rowSummary?.decisionReferences ?? task.references ?? []) {
-			const key = decisionReferenceKey(ref);
-			if (key) keys.add(key);
-		}
-		const bodies = [
-			task.description,
-			task.implementationPlan,
-			task.implementationNotes,
-			task.finalSummary,
-			...(task.comments ?? []).map((comment) => comment.body),
-		];
-		for (const body of bodies) {
-			if (!body) continue;
-			const tree = fromMarkdown(body, { extensions: [{ disable: { null: ["htmlFlow", "htmlText"] } }] });
-			visit(tree, (node) => {
-				for (const ref of matches(node.value ?? "")) keys.add(ref.key);
-				return [node];
-			});
-		}
-		for (const key of keys) backlinks.set(key, [...(backlinks.get(key) ?? []), task]);
-	}
-	return backlinks;
+/** Fast candidate check before expanding deferred task sections or constructing an AST. */
+export function couldMentionDocument(text: string | undefined, key: string) {
+	return text?.match(/doc-\d+/gi)?.some((id) => documentIdKey(id) === key) ?? false;
+}
+
+export function taskMentionsDocument(task: Task, key: string, parse = fromMarkdown) {
+	const bodies = [
+		task.description,
+		task.implementationPlan,
+		task.implementationNotes,
+		task.finalSummary,
+		...(task.comments ?? []).map((comment) => comment.body),
+		...(task.questions ?? []).flatMap((q) => [q.body, q.answer?.body]),
+	];
+	return bodies.some((body) => {
+		if (!body || !couldMentionDocument(body, key)) return false;
+		const tree = parse(body, { extensions: [{ disable: { null: ["htmlFlow", "htmlText"] } }] });
+		let found = false;
+		visit(tree, (node) => {
+			if (!found) found = matches(node.value ?? "").some((ref) => ref.key === key);
+			return [node];
+		});
+		return found;
+	});
+}
+
+export function explicitlyReferencesDocument(task: Task, key: string) {
+	return [...(task.references ?? task.rowSummary?.decisionReferences ?? []), ...(task.documentation ?? [])].some(
+		(ref) => decisionReferenceKey(ref) === key,
+	);
 }

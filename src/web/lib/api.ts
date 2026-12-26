@@ -515,6 +515,15 @@ export class ApiClient {
 		return response.json();
 	}
 
+	async fetchDocBacklinks(
+		id: string,
+		signal: AbortSignal,
+	): Promise<import("../../core/document-backlinks").DocumentBacklink[]> {
+		const response = await fetch(`${API_BASE}/docs/${encodeURIComponent(id)}/backlinks`, { signal });
+		if (!response.ok) throw await toApiError(response, "Failed to load related tasks");
+		return response.json();
+	}
+
 	async fetchDoc(filename: string): Promise<Document> {
 		const response = await fetch(`${API_BASE}/docs/${encodeURIComponent(filename)}`);
 		if (!response.ok) {

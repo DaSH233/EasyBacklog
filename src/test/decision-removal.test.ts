@@ -82,7 +82,9 @@ describe("decision documents and legacy storage", () => {
 		expect(await core.filesystem.listDocuments()).toHaveLength(1);
 		expect((await core.loadTaskById(task.id, { includeCrossBranch: false }))?.revision).toBe(before?.revision);
 		expect((await loadTaskDetail(core, answered)).questions?.[0]?.decisionId).toBe(doc.id);
-		expect((await decisionHistory(core, doc.id)).tasks).toMatchObject([{ id: task.id, question: 1 }]);
+		expect((await decisionHistory(core, doc.id)).tasks).toMatchObject([
+			{ id: task.id, question: 1, relation: "origin" },
+		]);
 		await core.archiveDocument(doc.id);
 		expect((await core.promoteTaskAnswer(task.id, 1)).archived).toBe(true);
 		await expect(changeDecision(core, doc.id, "accept")).rejects.toThrow("archived");

@@ -142,6 +142,7 @@ async function open(
 	};
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = new URL(String(input), "http://localhost");
+		if (url.pathname.endsWith("/backlinks")) return json(200,[]);
 		session.requests.push(`${init?.method ?? "GET"} ${url.pathname}`);
 		if (url.pathname === page.archivePath) {
 			const answer = options.archive ?? { status: 200, body: { success: true } };

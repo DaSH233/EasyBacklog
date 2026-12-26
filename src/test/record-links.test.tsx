@@ -1,12 +1,13 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it } from "bun:test";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { JSDOM } from "jsdom";
 import type { Task } from "../types/index.ts";
 import MermaidMarkdown from "../web/components/MermaidMarkdown";
-import ReferencedBy from "../web/components/ReferencedBy";
+import { RelatedTask } from "../web/components/ReferencedBy";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext";
-import { buildRecordBacklinks, buildRecordLinkIndex } from "../web/utils/record-links";
+import { explicitlyReferencesDocument, taskMentionsDocument, buildRecordLinkIndex } from "../markdown/record-links";
 const task: Task = {
 	id: "BACK-1",
 	title: "Referencing task",
@@ -17,7 +18,10 @@ const task: Task = {
 	dependencies: [],
 	description: "doc-01 and #doc-1; doc-2",
 };
-const docs = [{ id: "doc-001", title: "Guide <safe>" }, { id: "doc-2", title: "Architecture" }];
+const docs = [
+	{ id: "doc-001", title: "Guide <safe>" },
+	{ id: "doc-2", title: "Architecture" },
+];
 function render(source: string) {
 	return new JSDOM(
 		renderToString(
@@ -31,7 +35,8 @@ describe("record links", () => {
 	it("leaves retired decision IDs as text without backlinks", () => {
 		const source = "decision-1 and #decision-02";
 		expect(render(source).querySelectorAll("a").length).toBe(0);
-		expect(buildRecordBacklinks([{ ...task, description: source }]).size).toBe(0);
+		for (const key of ["doc-1", "doc-2"])
+			expect(taskMentionsDocument({ ...task, description: source }, key)).toBe(false);
 	});
 	it("links numeric IDs, optional hashes and case variants with titles or ID fallback", () => {
 		const links = Array.from(render("doc-01, #DOC-1; doc-2 and #doc-99").querySelectorAll("a"));
@@ -52,11 +57,12 @@ describe("record links", () => {
 		const source =
 			"`doc-1`\n\n```md\ndoc-2\n```\n\n[doc-1](/elsewhere) xdoc-1 dir/doc-1 doc-1.md doc-1/sub doc-1a #doc-2suffix";
 		expect(Array.from(render(source).querySelectorAll("a")).map((a) => a.getAttribute("href"))).toEqual(["/elsewhere"]);
-		expect(buildRecordBacklinks([{ ...task, description: source }]).size).toBe(0);
+		for (const key of ["doc-1", "doc-2"])
+			expect(taskMentionsDocument({ ...task, description: source }, key)).toBe(false);
 	});
 	it("links decisions from compact task rows even without any task text", () => {
 		const row = { ...task, description: undefined, rowSummary: { acceptance: null, decisionReferences: ["DOC-01"] } };
-		expect(buildRecordBacklinks([row]).get("doc-1")).toHaveLength(1);
+		expect(explicitlyReferencesDocument(row, "doc-1")).toBe(true);
 	});
 
 	it("does not guess titles for ambiguous canonical IDs", () => {
@@ -73,23 +79,46 @@ describe("record links", () => {
 			},
 		];
 		const before = JSON.stringify(input);
-		const result = buildRecordBacklinks(input);
-		expect(result.get("doc-1")).toHaveLength(1);
-		expect([...result.keys()]).toEqual(["doc-1", "doc-2", "doc-3", "doc-4", "doc-5", "doc-6"]);
+		for (let n = 1; n <= 6; n++) expect(taskMentionsDocument(input[0]!, `doc-${n}`)).toBe(true);
 		expect(JSON.stringify(input)).toBe(before);
-		expect(buildRecordBacklinks([{ ...task, description: "Removed" }]).size).toBe(0);
+		expect(taskMentionsDocument({ ...task, description: "Removed" }, "doc-1")).toBe(false);
 	});
-	it("renders task backlinks from the provider and removes them with changed tasks", () => {
-		const output = (tasks: Task[]) =>
-			renderToString(
-				<MemoryRouter>
-					<TaskIdIndexProvider tasks={tasks}>
-						<ReferencedBy recordKey="doc-1" />
-					</TaskIdIndexProvider>
-				</MemoryRouter>,
-			);
-		expect(output([task])).toContain('href="/tasks/BACK-1"');
-		expect(output([task])).toContain("Referenced by");
-		expect(output([])).toBe("");
+	it("only parses fields containing the requested ID, including answers", () => {
+		for (const count of [10, 1000]) {
+			let parsed = 0;
+			let matched = 0;
+			for (let i = 0; i < 1000; i++) {
+				const candidate = {
+					...task,
+					description: "DOC-10",
+					questions: [
+						{
+							index: 1,
+							createdDate: task.createdDate,
+							body: "Which?",
+							answer: { createdDate: task.createdDate, body: i < count ? "#Doc-0001" : "doc-2" },
+						},
+					],
+				};
+				if (
+					taskMentionsDocument(candidate, "doc-1", (text) => {
+						parsed++;
+						return fromMarkdown(text);
+					})
+				)
+					matched++;
+			}
+			expect(parsed).toBe(count);
+			expect(matched).toBe(count);
+		}
+	});
+	it("links related tasks with the source question", () => {
+		const html = renderToString(
+			<MemoryRouter>
+				<RelatedTask task={{ ...task, relation: "origin", question: 1, archived: false }} />
+			</MemoryRouter>,
+		);
+		expect(html).toContain('href="/tasks/BACK-1"');
+		expect(html).toContain("Source question Q1");
 	});
 });

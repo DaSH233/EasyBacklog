@@ -1,8 +1,9 @@
 import type { Document } from "../types/index.ts";
-import { decisionReferenceKey, filterDecisions, fromAnswer } from "../utils/document-decision.ts";
+import { filterDecisions } from "../utils/document-decision.ts";
 import { documentIdKey, findDocumentById } from "../utils/document-id.ts";
 import { assertRecordRevision } from "../utils/record-revision.ts";
 import { type Core, RecordRefusedError } from "./backlog.ts";
+import { documentBacklinks } from "./document-backlinks.ts";
 
 export const decisionActions = ["accept", "reject", "supersede"] as const;
 export type DecisionAction = (typeof decisionActions)[number];
@@ -95,13 +96,7 @@ export async function decisionHistory(core: Core, id: string) {
 			if (record) chain.push(record);
 		}
 	}
-	const tasks = (await core.loadWorkingCopyTasks(true)).flatMap((task) => {
-		const origin = task.questions?.find((q) => fromAnswer(selected, task, q));
-		const linked = task.references?.some((ref) => decisionReferenceKey(ref) === documentIdKey(selected.id));
-		return linked || origin
-			? [{ id: task.id, title: task.title, question: origin?.index, archived: task.source === "archived" }]
-			: [];
-	});
+	const tasks = await documentBacklinks(core, selected);
 	return {
 		id: selected.id,
 		history: chain.reverse().map(decisionSummary),
@@ -124,7 +119,7 @@ export function formatDecisionHistory(result: DecisionHistory) {
 		`Current accepted decision: ${result.current ?? "(none)"}`,
 		...result.tasks.map(
 			(task) =>
-				`${task.id}${task.question ? ` Q${task.question}` : ""} - ${task.title}${task.archived ? " [archived]" : ""}`,
+				`${task.id}${task.question ? ` Q${task.question}` : ""} - ${task.title} [${task.relation}]${task.archived ? " [archived]" : ""}`,
 		),
 	].join("\n");
 }

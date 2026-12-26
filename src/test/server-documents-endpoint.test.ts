@@ -51,6 +51,30 @@ describe("BacklogServer document endpoints", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("looks up body mentions missing from search rows and refreshes both views after edits", async () => {
+		const post = (path: string, body: object, method = "POST") =>
+			fetchJson<{ id: string }>(path, { method, body: JSON.stringify(body) });
+		const doc = await post("/api/docs", { title: "Choice", type: "decision", content: "Decision" });
+		const a = await post("/api/tasks", { title: "Mention", description: "Read #DOC-001 and doc-1." });
+		const b = await post("/api/tasks", { title: "Direct", description: "doc-1", references: [doc.id] });
+		await post("/api/tasks", { title: "False", description: "`doc-1` [doc-1](x) docs/doc-1.md doc-10" });
+		const rows =
+			await fetchJson<{ task: { id: string; description?: string; rawContent?: string } }[]>("/api/search?type=task");
+		const row = rows.find((r) => r.task?.id === a.id)?.task;
+		expect(row).toBeDefined();
+		expect(row?.description).toBeUndefined();
+		expect(row?.rawContent).toBeUndefined();
+		const links = () => fetchJson<unknown[]>("/api/docs/doc-001/backlinks");
+		expect(await links()).toMatchObject([
+			{ id: a.id, relation: "mention" },
+			{ id: b.id, relation: "explicit" },
+		]);
+		const history = await fetchJson<{ tasks: unknown[] }>("/api/decisions/doc-1/history");
+		expect(history.tasks).toEqual(await links());
+		await post(`/api/tasks/${a.id}`, { description: "removed" }, "PUT");
+		expect(await links()).toMatchObject([{ id: b.id, relation: "explicit" }]);
+	});
+
 	it("reports failed list and detail reads separately from missing documents", async () => {
 		const base = `http://127.0.0.1:${serverPort}/api/docs`;
 		expect((await fetch(`${base}/doc-999`)).status).toBe(404);
@@ -408,6 +432,7 @@ describe("BacklogServer ambiguous content identity", () => {
 	it("answers 409 instead of picking a winner", async () => {
 		const documentResponse = await fetch(`http://127.0.0.1:${serverPort}/api/docs/doc-1`);
 		expect(documentResponse.status).toBe(409);
+		expect((await fetch(`http://127.0.0.1:${serverPort}/api/docs/doc-1/backlinks`)).status).toBe(409);
 		const documentBody = await documentResponse.text();
 		expect(documentBody).toContain("Document ID doc-1 is ambiguous");
 		expect(documentBody).toContain("nested/doc-01 - Beta.md");

@@ -12,6 +12,7 @@ import {
 } from "../core/backlog.ts";
 import type { ContentStore } from "../core/content-store.ts";
 import { changeDecision, type DecisionAction, decisionActions, decisionHistory } from "../core/decisions.ts";
+import { documentBacklinks } from "../core/document-backlinks.ts";
 import { initializeProject } from "../core/init.ts";
 import { MilestoneOperationError, MilestoneOperations } from "../core/milestone-operations.ts";
 import { buildMilestoneMatchKeys, keySetsIntersect } from "../core/milestones.ts";
@@ -549,6 +550,17 @@ export class BacklogServer {
 					"/api/docs/:id": {
 						GET: async (req: Request & { params: { id: string } }) => await this.handleGetDoc(req.params.id),
 						PUT: async (req: Request & { params: { id: string } }) => await this.handleUpdateDoc(req, req.params.id),
+					},
+					"/api/docs/:id/backlinks": {
+						GET: async (req: Request & { params: { id: string } }) => {
+							try {
+								const doc = await this.core.getDocument(req.params.id);
+								if (!doc) return Response.json({ error: "Document not found" }, { status: 404 });
+								return Response.json(await documentBacklinks(this.core, doc));
+							} catch (error) {
+								return failedDocumentRead(error);
+							}
+						},
 					},
 					"/api/docs/:id/archive": {
 						POST: async (req: Request & { params: { id: string } }) => await this.handleArchiveDocument(req.params.id),

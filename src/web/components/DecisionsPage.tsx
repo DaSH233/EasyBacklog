@@ -1,3 +1,4 @@
+import {RelatedTask} from "./ReferencedBy";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { DecisionAction, DecisionHistory } from "../../core/decisions";
@@ -106,15 +107,7 @@ function History({ id, dataVersion, close }: { id: string; dataVersion: number; 
 						<div className="mt-5 space-y-2 border-t border-gray-200 pt-4 text-sm dark:border-gray-700">
 							<h4 className="font-semibold">{t("Related tasks")}</h4>
 							{history.tasks.map((task) => (
-								<Link
-									key={task.id}
-									className={link + " block break-words"}
-									to={`/tasks/${encodeURIComponent(task.id)}`}
-								>
-									{task.id}
-									{task.question && ` · Q${task.question}`} · {task.title}
-									{task.archived && ` (${t("Archived")})`}
-								</Link>
+								<RelatedTask key={task.id} task={task}/>
 							))}
 						</div>
 					)}

@@ -113,3 +113,26 @@ export function resolveTaskById(tasks: Task[], inputId: string): TaskIdResolutio
 	const task = matches[0];
 	return task ? { status: "found", task } : { status: "not-found" };
 }
+
+/** Canonical task ID -> the task it identifies. */
+export type TaskIdIndex = Map<string, Task>;
+
+/**
+ * Index tasks by canonical ID. Canonical collisions (BACK-1 and BACK-01 both loaded) are
+ * dropped rather than resolved to the last writer, matching how route resolution refuses
+ * to guess between ambiguous IDs.
+ */
+export function buildTaskIdIndex(tasks: Task[]): TaskIdIndex {
+	const index: TaskIdIndex = new Map();
+	const seen = new Set<string>();
+	for (const task of tasks) {
+		const canonical = canonicalTaskId(task.id);
+		if (seen.has(canonical)) {
+			index.delete(canonical);
+			continue;
+		}
+		seen.add(canonical);
+		index.set(canonical, task);
+	}
+	return index;
+}

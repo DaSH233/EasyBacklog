@@ -826,7 +826,7 @@ function AppContent() {
 
   return (
     <ThemeProvider>
-      <TaskIdIndexProvider tasks={tasks} docs={docs}>
+      <TaskIdIndexProvider tasks={tasks} docs={docs} dataVersion={dataVersion}>
       {!isOnline && <HealthIndicator retry={retry} />}
       {showSuccessToast && <HealthSuccessToast onDismiss={() => setShowSuccessToast(false)} />}
       <Routes>
