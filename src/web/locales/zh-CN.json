@@ -1,4 +1,7 @@
 {
+	"Archived draft": "已归档草稿",
+	"Clear milestone": "清除里程碑",
+	"Update references from {old} to {next} in {records}?": "将 {records} 中的引用从 {old} 更新到 {next}？",
 	"Conflicting task IDs across branches. Run backlog doctor to inspect the files.": "分支间的任务编号存在冲突，请运行 backlog doctor 查看相关文件。",
 	"Acceptance criteria must be a single line. Add separate entries for separate items.": "每条验收标准只能占一行，请分条添加。",
 	"Definition of Done items must be a single line. Add separate entries for separate items.": "每条完成条件只能占一行，请分条添加。",

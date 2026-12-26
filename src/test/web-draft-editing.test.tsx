@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import type { Task } from "../types/index.ts";
+import CleanupModal from "../web/components/CleanupModal.tsx";
 import DraftsList from "../web/components/DraftsList.tsx";
 import { TaskDetailsModal } from "../web/components/TaskDetailsModal.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
@@ -84,6 +85,42 @@ afterEach(() => {
 		activeRoot = null;
 	}
 	globalThis.fetch = originalFetch;
+});
+
+it("ignores a delayed cleanup preview after the modal is reopened with another age", async () => {
+	const host = setupDom();
+	activeRoot = createRoot(host);
+	const pending: Array<(response: Response) => void> = [];
+	globalThis.fetch = (() => new Promise<Response>((resolve) => pending.push(resolve))) as unknown as typeof fetch;
+	const render = async (open: boolean) =>
+		act(async () => {
+			activeRoot?.render(
+				<ThemeProvider>
+					<CleanupModal isOpen={open} onClose={() => {}} onSuccess={() => {}} />
+				</ThemeProvider>,
+			);
+		});
+	const choose = async (label: string) =>
+		act(async () => {
+			const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent?.trim() === label);
+			if (!button) throw Error("Missing age option");
+			button.click();
+		});
+	await render(true);
+	await choose("1 day");
+	await render(false);
+	await render(true);
+	await choose("1 week");
+	expect(pending).toHaveLength(2);
+	const preview = (title: string) => Response.json({ count: 1, tasks: [draft("TASK-1", title)] });
+	await act(async () => {
+		pending[1]?.(preview("Current preview"));
+	});
+	await act(async () => {
+		pending[0]?.(preview("Superseded preview"));
+	});
+	expect(document.body.textContent).toContain("Current preview");
+	expect(document.body.textContent).not.toContain("Superseded preview");
 });
 
 describe("Web drafts list", () => {

@@ -384,11 +384,16 @@ export class ApiClient {
 		}
 	}
 
-	async promoteDraft(id: string) {
+	async previewDraftPromotion(id: string) {
+		return this.fetchJson<{ newId: string; affected: string[]; revision: string }>(
+			`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`,
+		);
+	}
+	async promoteDraft(id: string, expectedImpact?: string) {
 		return this.writeTask<{ success: boolean; newId: string; oldId: string }>(
 			`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`,
 			"POST",
-			{},
+			{ expectedImpact },
 		);
 	}
 
@@ -443,10 +448,14 @@ export class ApiClient {
 		});
 	}
 
-	async previewTaskRemoval(id: string, operation: TaskRemovalPreview["operation"]): Promise<TaskRemovalPreview> {
+	async previewTaskRemoval(
+		id: string,
+		operation: TaskRemovalPreview["operation"],
+		category = "tasks",
+	): Promise<TaskRemovalPreview> {
 		const key = encodeURIComponent(id);
 		return this.fetchJson(
-			operation === "demote" ? `${API_BASE}/tasks/${key}/demote` : `${API_BASE}/archive/tasks/${key}`,
+			operation === "demote" ? `${API_BASE}/tasks/${key}/demote` : `${API_BASE}/archive/${category}/${key}`,
 		);
 	}
 

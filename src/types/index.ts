@@ -256,7 +256,8 @@ export interface TaskRemovalPreview {
 	revision: string;
 	affected: {
 		id: string;
-		kind: "task" | "archived" | "draft";
+		kind: "task" | "archived" | "draft" | "archivedDraft";
+		milestone?: boolean;
 		dependency: boolean;
 		reference: boolean;
 		becomesReady: boolean;

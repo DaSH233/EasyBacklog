@@ -12,6 +12,7 @@ import {
 	DraftParseError,
 	FileSystem,
 	isConfigValueError,
+	isTaskLockError,
 	newTaskLockError,
 } from "../file-system/operations.ts";
 import { type GitBranchTip, type GitIndexEntry, GitOperations } from "../git/operations.ts";
@@ -91,6 +92,7 @@ import {
 import {
 	documentationEntryNamesFile,
 	formatDocumentationReferencesMessage,
+	isExactTaskReference,
 	withoutVacatedTaskLinks,
 } from "../utils/task-links.ts";
 import {
@@ -198,6 +200,7 @@ interface TaskQueryOptions {
 }
 
 interface TaskReadOptions {
+	verifyCheckout?: () => Promise<void>;
 	expectedImpact?: string;
 	includeCrossBranch?: boolean;
 	refreshCrossBranch?: boolean;
@@ -236,6 +239,14 @@ type VacatedIdCleanup = {
 	drafts: Array<Task & { filePath: string }>;
 };
 
+function draftLinks(task: Task, id: string, replacement?: string): Task | null {
+	const matches = (value: string) => isExactTaskReference(value, id);
+	if (!task.dependencies.some(matches) && !task.references?.some(matches)) return null;
+	const change = (values: string[]) =>
+		values.flatMap((value) => (matches(value) ? (replacement ? [replacement] : []) : [value]));
+	return { ...task, dependencies: change(task.dependencies), references: task.references && change(task.references) };
+}
+
 function vacatedIdCleanupTasks(cleanup: VacatedIdCleanup): Task[] {
 	return [...cleanup.active, ...cleanup.archived];
 }
@@ -244,11 +255,8 @@ function vacatedIdCleanupTargets(cleanup: VacatedIdCleanup): Task[] {
 	return [...vacatedIdCleanupTasks(cleanup), ...cleanup.drafts];
 }
 
-function sanitizeVacatedTaskLinks(tasks: Task[], vacatedTaskId: string): Task[] {
-	return tasks
-		.map((task) => withoutVacatedTaskLinks(task, vacatedTaskId))
-		.filter((task): task is Task => task !== null);
-}
+type LinkChange = (task: Task) => Task | null;
+type LinkTarget = { id: string; filePath?: string; kind?: "milestone" | "draft" };
 
 /** How many times a vacating operation re-takes its locks before giving up on a stable set. */
 const VACATED_ID_CLEANUP_LOCK_ATTEMPTS = 5;
@@ -1126,24 +1134,35 @@ export class Core {
 	 * what a draft edit requires too. A draft whose file is damaged, or whose ID another file also
 	 * claims, is left as it is: a draft edit refuses such a draft, and so does this cleanup.
 	 */
-	private async collectVacatedIdCleanup(vacatedTaskId: string): Promise<VacatedIdCleanup> {
-		const [activeTasks, archivedTasks, drafts] = await Promise.all([
+	private async collectVacatedIdCleanup(id: string, change?: LinkChange): Promise<VacatedIdCleanup> {
+		const [tasks, archivedTasks, live, history] = await Promise.all([
 			this.fs.listTasks(),
 			this.fs.listArchivedTasks(),
 			this.fs.listHealthyDrafts(),
+			this.fs.listHealthyDrafts({ archived: true }),
 		]);
-		const others = (tasks: Task[]) => tasks.filter((task) => !taskIdsEqual(task.id, vacatedTaskId));
+		const drafts = [...live, ...history.map((d) => ({ ...d, source: "archived" as const }))];
+		const changes = (rows: Task[]) =>
+			rows
+				.filter((t) => (change ? !isExactTaskReference(t.id, id) : !taskIdsEqual(t.id, id)))
+				.map(change ?? ((task) => withoutVacatedTaskLinks(task, id)))
+				.filter((t): t is Task => !!t);
 		const cleanedDrafts: VacatedIdCleanup["drafts"] = [];
-		for (const draft of sanitizeVacatedTaskLinks(drafts, vacatedTaskId)) {
-			const reference = await this.fs.resolveDraftReference(draft.id).catch(() => null);
-			if (reference && reference.filePath === draft.filePath) {
-				cleanedDrafts.push({ ...draft, id: reference.canonicalId, filePath: reference.filePath });
+		for (const d of changes(drafts)) {
+			if (!d.filePath) throw new Error(`Missing draft path: ${d.id}`);
+			const ref = await this.fs.draftReferenceFromPath(d.filePath);
+			const collisions = drafts.filter((v) => entityIdKey("draft", v.id) === entityIdKey("draft", ref.canonicalId));
+			if (collisions.length !== 1) {
+				// Keep the existing policy for duplicate live drafts. Never select one by iteration order.
+				if (!change && collisions.every((v) => v.source !== "archived")) continue;
+				throw new Error(`Ambiguous draft ${d.id}`);
 			}
+			cleanedDrafts.push({ ...d, id: ref.canonicalId, filePath: ref.filePath });
 		}
 		return {
-			originals: { tasks: activeTasks, archivedTasks, drafts },
-			active: sanitizeVacatedTaskLinks(others(activeTasks), vacatedTaskId),
-			archived: sanitizeVacatedTaskLinks(others(archivedTasks), vacatedTaskId),
+			originals: { tasks, archivedTasks, drafts },
+			active: changes(tasks),
+			archived: changes(archivedTasks),
 			drafts: cleanedDrafts,
 		};
 	}
@@ -1168,13 +1187,23 @@ export class Core {
 		operation: TaskRemovalPreview["operation"],
 		cleanup: VacatedIdCleanup,
 	): Promise<TaskRemovalPreview> {
-		const { tasks, archivedTasks, drafts } = cleanup.originals;
+		const { tasks, archivedTasks } = cleanup.originals;
 		const records = [...tasks, ...archivedTasks];
 		const matches = records.filter((t) => taskIdsEqual(t.id, id));
 		const target = matches[0];
 		if (!target || matches.length !== 1 || (operation === "delete") !== archivedTasks.includes(target))
 			throw new Error(`Cannot preview ${operation} for ${id}. Verify its identity and status.`);
 		if (operation === "delete") this.checkDeletionSubtasks(target, cleanup);
+		return this.describeLinkImpact(id, operation, cleanup, target.revision);
+	}
+	private async describeLinkImpact(
+		id: string,
+		operation: TaskRemovalPreview["operation"],
+		cleanup: VacatedIdCleanup,
+		version?: string,
+	): Promise<TaskRemovalPreview> {
+		const { tasks, archivedTasks, drafts } = cleanup.originals;
+		const records = [...tasks, ...archivedTasks];
 		const graph = createReadinessGraph({
 			tasks,
 			archivedTasks,
@@ -1191,10 +1220,13 @@ export class Core {
 					? ("task" as const)
 					: index < cleanup.active.length + cleanup.archived.length
 						? ("archived" as const)
-						: ("draft" as const);
+						: item.source === "archived"
+							? ("archivedDraft" as const)
+							: ("draft" as const);
 			return {
 				id: item.id,
 				kind,
+				...(previous.milestone !== item.milestone ? { milestone: true } : {}),
 				dependency: previous.dependencies.length !== item.dependencies.length,
 				reference: (previous.references?.length ?? 0) !== (item.references?.length ?? 0),
 				becomesReady:
@@ -1202,7 +1234,7 @@ export class Core {
 			};
 		});
 		const revision = getRecordRevision(
-			JSON.stringify([id, operation, target.revision, affected, targets.map((t) => [t.filePath, t.revision])]),
+			JSON.stringify([id, operation, version, affected, targets.map((t) => [t.filePath, t.revision])]),
 		);
 		return { id, operation, revision, affected };
 	}
@@ -1252,11 +1284,12 @@ export class Core {
 	 * as an unknown task ID until the allocator hands the number out again.
 	 */
 	private async withVacatedIdCleanup<T>(
-		target: Pick<Task, "id" | "filePath">,
+		target: LinkTarget,
 		vacatedTaskId: string,
 		run: (cleanup: VacatedIdCleanup) => Promise<T>,
+		change?: () => Promise<LinkChange>,
 	): Promise<T> {
-		let candidates = await this.collectVacatedIdCleanup(vacatedTaskId);
+		let candidates = await this.collectVacatedIdCleanup(vacatedTaskId, await change?.());
 
 		for (let attempt = 0; attempt < VACATED_ID_CLEANUP_LOCK_ATTEMPTS; attempt++) {
 			const lockedTasks = vacatedIdCleanupTasks(candidates);
@@ -1267,12 +1300,17 @@ export class Core {
 			// A draft is locked as a file, so it is covered when its file is.
 			const coversDraft = (draft: Task) => lockedDrafts.some((candidate) => candidate.filePath === draft.filePath);
 			// Task locks first, then draft locks, then allocator, on every attempt.
-			const outcome = await this.fs.withTaskLocks([target, ...lockedTasks], () =>
+			const outcome = await this.fs.withTaskLocks(target.kind ? lockedTasks : [target, ...lockedTasks], () =>
 				this.fs.withDraftLocks(
-					lockedDrafts.map((draft) => ({ filePath: draft.filePath, canonicalId: draft.id })),
+					[
+						...(target.kind === "draft" && target.filePath
+							? [{ filePath: target.filePath, canonicalId: target.id }]
+							: []),
+						...lockedDrafts.map((draft) => ({ filePath: draft.filePath, canonicalId: draft.id })),
+					],
 					() =>
 						this.withCreateLock(async (): Promise<{ value: T } | { widened: VacatedIdCleanup }> => {
-							const cleanup = await this.collectVacatedIdCleanup(vacatedTaskId);
+							const cleanup = await this.collectVacatedIdCleanup(vacatedTaskId, await change?.());
 							if (!vacatedIdCleanupTasks(cleanup).every(coversTask) || !cleanup.drafts.every(coversDraft)) {
 								return { widened: cleanup };
 							}
@@ -2391,7 +2429,7 @@ export class Core {
 	 * Write a task that lives on the board. The check is made against the stored record, not the
 	 * object the caller holds, so an archived task cannot be written through this method either.
 	 */
-	async updateTask(task: Task, autoCommit?: boolean): Promise<string> {
+	async updateTask(task: Task, autoCommit?: boolean, verifyCheckout?: () => Promise<void>): Promise<string> {
 		normalizeAssignee(task);
 
 		// The stored record also tells whether the status changed, for the status callback.
@@ -2408,6 +2446,7 @@ export class Core {
 			delete task.updatedDate;
 		}
 
+		await verifyCheckout?.();
 		const filePath = await this.fs.saveTask(task);
 		// Keep any in-process ContentStore in sync for immediate UI/search freshness.
 
@@ -3093,8 +3132,9 @@ export class Core {
 		taskId: string,
 		input: TaskUpdateInput,
 		autoCommit?: boolean,
-		options: TaskReadOptions = {},
+		readOptions: TaskReadOptions = {},
 	): Promise<Task> {
+		const options = { ...readOptions, verifyCheckout: readOptions.verifyCheckout ?? (await this.fs.checkoutGuard()) };
 		const task = await this.loadTaskForMutation(taskId, options);
 		if (!task) {
 			throw new Error(`Task not found: ${taskId}`);
@@ -3133,7 +3173,7 @@ export class Core {
 					previousStatus,
 					input.force,
 				);
-			await this.updateTask(current, autoCommit);
+			await this.updateTask(current, autoCommit, options.verifyCheckout);
 			return current;
 		});
 	}
@@ -3166,7 +3206,9 @@ export class Core {
 		reference: DraftFileReference,
 		input: TaskUpdateInput,
 		autoCommit?: boolean,
+		verifyCheckout?: () => Promise<void>,
 	): Promise<Task> {
+		const guard = verifyCheckout ?? (await this.fs.checkoutGuard());
 		// Same discipline as task edits: acquire the namespaced per-file lock before the
 		// read-modify-write and re-read inside it, so a concurrent editor fails fast instead of
 		// losing its update. The reference's own file is the only thing touched; no id is ever
@@ -3189,6 +3231,7 @@ export class Core {
 				return current.task;
 			}
 
+			await guard();
 			const savedPath = await this.updateDraft(current.task, autoCommit);
 			const refreshed = await this.fs.draftReferenceFromPath(savedPath);
 			return refreshed.task;
@@ -3199,8 +3242,9 @@ export class Core {
 		taskId: string,
 		input: TaskUpdateInput,
 		autoCommit?: boolean,
-		options: TaskReadOptions = {},
+		readOptions: TaskReadOptions = {},
 	): Promise<TaskEditResult> {
+		const options = { ...readOptions, verifyCheckout: readOptions.verifyCheckout ?? (await this.fs.checkoutGuard()) };
 		const resolvedDraft = await this.fs.resolveDraftReference(taskId);
 		if (resolvedDraft) {
 			if (options.expectedImpact !== undefined) throw new Error("Expected a task to demote, but found a draft.");
@@ -3208,12 +3252,15 @@ export class Core {
 			const wantsDraft = requestedStatus?.toLowerCase() === "draft";
 			if (requestedStatus && !wantsDraft) {
 				return {
-					task: await this.promoteDraftWithUpdates(resolvedDraft, input, autoCommit),
+					task: await this.promoteDraftWithUpdates(resolvedDraft, input, autoCommit, options.verifyCheckout),
 					oldId: resolvedDraft.canonicalId,
 					cleanedTaskIds: [],
 				};
 			}
-			return { task: await this.updateDraftFromInput(resolvedDraft, input, autoCommit), cleanedTaskIds: [] };
+			return {
+				task: await this.updateDraftFromInput(resolvedDraft, input, autoCommit, options.verifyCheckout),
+				cleanedTaskIds: [],
+			};
 		}
 
 		if (input.status?.trim().toLowerCase() === "draft") {
@@ -3245,84 +3292,23 @@ export class Core {
 		reference: DraftFileReference,
 		input: TaskUpdateInput,
 		autoCommit?: boolean,
+		verifyCheckout?: () => Promise<void>,
 	): Promise<Task> {
 		const targetStatus = input.status?.trim();
 		if (!targetStatus || targetStatus.toLowerCase() === "draft") {
 			throw new Error("Promoting a draft requires a non-draft status.");
 		}
 
-		const canonicalStatus = await this.requireCanonicalStatus(targetStatus);
-
-		// Same locked read-apply-promote discipline as edit/promote: hold the draft lock across
-		// the whole span and re-read inside it, so a concurrent editor cannot be omitted from the
-		// promoted task or left behind as a second record.
-		return await this.fs.withDraftLock(reference, async () => {
-			const current = await this.fs.draftReferenceFromPath(reference.filePath);
-			const draft = current.task;
-			draft.id = reference.canonicalId;
-
-			const { mutated } = await this.applyTaskUpdateInput(draft, { ...input, status: undefined }, async (status) => {
-				if (status.trim().toLowerCase() !== "draft") {
-					throw new Error("Drafts must use status Draft.");
-				}
-				return "Draft";
-			});
-
-			const { promotedTask, savedPath } = await this.withCreateLock(async () => {
-				const newTaskId = await this.generateNextId(EntityType.Task, draft.parentTaskId);
-				// Same guard as creation: a stored dangling reference can name exactly this allocated
-				// ID, so the record's dependencies are re-validated against its final identity. Only
-				// the self/cycle guard matters here; stored entries that no longer resolve are legacy
-				// defects doctor reports, so the stored list itself is written unchanged.
-				await validateDependencies(draft.dependencies ?? [], this, { ...draft, id: newTaskId });
-				const draftPath = current.filePath;
-
-				const promotedTask: Task = {
-					...draft,
-					id: newTaskId,
-					status: canonicalStatus,
-					// The path must be cleared so the save writes a new file. Left set, the save would take
-					// over the source file, and removing the source afterwards would delete the only copy.
-					filePath: undefined,
-					...(mutated || draft.status !== canonicalStatus ? { updatedDate: formatUtcTimestamp() } : {}),
-				};
-
-				normalizeAssignee(promotedTask);
-				assertCompletion(
-					promotedTask,
-					canonicalStatus,
-					(await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES,
-					undefined,
-					input.force,
-				);
-				const savedPath = await this.fs.saveTask(promotedTask, await Bun.file(current.filePath).text());
-
-				if (draftPath) {
-					await this.finishRecordMove(draftPath, savedPath);
-				}
-
-				return { promotedTask, savedPath };
-			});
-
-			const savedTask = await this.fs.loadTask(promotedTask.id);
-			if (this.contentStore && savedTask) {
-				this.contentStore.upsertTask(savedTask);
-			}
-
-			if (await this.shouldAutoCommit(autoCommit)) {
-				try {
-					await this.commitWrittenFile(
-						`backlog: Promote draft ${normalizeId(reference.canonicalId, "draft")}`,
-						[reference.filePath],
-						savedPath,
-					);
-				} catch (error) {
-					throw new ChangeNotCommittedError(`Promoted ${reference.canonicalId} to ${promotedTask.id}`, error);
-				}
-			}
-
-			return savedTask ?? { ...promotedTask, filePath: savedPath };
+		const status = await this.requireCanonicalStatus(targetStatus);
+		const promoted = await this.promoteLockedDraft(reference, {
+			input,
+			status,
+			autoCommit,
+			verifyCheckout,
+			force: input.force,
 		});
+		if (!promoted) throw new RecordRefusedError("Draft no longer exists.");
+		return promoted;
 	}
 
 	// Demotion is a read-modify-write of the task file too, reached from both updateTaskFromInput
@@ -3371,6 +3357,7 @@ export class Core {
 			};
 
 			normalizeAssignee(demotedDraft);
+			await options.verifyCheckout?.();
 			const savedPath = await this.fs.saveDraft(
 				demotedDraft,
 				current.filePath ? await Bun.file(current.filePath).text() : undefined,
@@ -3466,11 +3453,11 @@ export class Core {
 		return await this.updateTaskFromInput(taskId, input, autoCommit, options);
 	}
 
-	private async writeTasksBulk(tasks: Task[]): Promise<string[]> {
+	private async writeTasksBulk(tasks: Task[], verifyCheckout?: () => Promise<void>): Promise<string[]> {
 		const filePaths: string[] = [];
 		const updateAll = async () => {
 			for (const task of tasks) {
-				const filePath = await this.updateTask(task, false);
+				const filePath = await this.updateTask(task, false, verifyCheckout);
 				filePaths.push(filePath);
 				// Keep an in-process ContentStore serving what was just written: without this the
 				// server, MCP and TUI keep reading the pre-write copy until a watcher refresh lands.
@@ -3482,8 +3469,14 @@ export class Core {
 		return filePaths;
 	}
 
-	async updateTasksBulk(tasks: Task[], commitMessage?: string, autoCommit?: boolean): Promise<void> {
-		const filePaths = await this.fs.withTaskLocks(tasks, async () => await this.writeTasksBulk(tasks));
+	async updateTasksBulk(
+		tasks: Task[],
+		commitMessage?: string,
+		autoCommit?: boolean,
+		verifyCheckout?: () => Promise<void>,
+	): Promise<void> {
+		const guard = verifyCheckout ?? (await this.fs.checkoutGuard());
+		const filePaths = await this.fs.withTaskLocks(tasks, () => this.writeTasksBulk(tasks, guard));
 
 		// Commit all changes at once if auto-commit is enabled
 		if (await this.shouldAutoCommit(autoCommit)) {
@@ -3548,6 +3541,7 @@ export class Core {
 		defaultStep?: number;
 	}): Promise<{ updatedTask: Task; changedTasks: Task[] }> {
 		const taskId = normalizeTaskId(String(params.taskId || "").trim());
+		const verifyCheckout = await this.fs.checkoutGuard();
 		const targetStatus = String(params.targetStatus || "").trim();
 		const orderedTaskIds = params.orderedTaskIds.map((id) => normalizeTaskId(String(id || "").trim())).filter(Boolean);
 		const defaultStep = params.defaultStep ?? DEFAULT_ORDINAL_STEP;
@@ -3654,6 +3648,7 @@ export class Core {
 				changedTasks,
 				params.commitMessage ?? `Reorder tasks in ${targetStatus}`,
 				params.autoCommit,
+				verifyCheckout,
 			);
 		}
 
@@ -3677,6 +3672,7 @@ export class Core {
 		autoCommit?: boolean;
 		defaultStep?: number;
 	}): Promise<{ movedTasks: Task[]; changedTasks: Task[]; failures: Array<{ taskId: string; reason: string }> }> {
+		const verifyCheckout = await this.fs.checkoutGuard();
 		const targetStatus = String(params.targetStatus || "").trim();
 		if (!targetStatus) throw new Error("targetStatus is required");
 		const defaultStep = params.defaultStep ?? DEFAULT_ORDINAL_STEP;
@@ -3892,6 +3888,7 @@ export class Core {
 				changedTasks,
 				params.commitMessage ?? `Move ${changedTasks.length} tasks to ${targetStatus}`,
 				params.autoCommit,
+				verifyCheckout,
 			);
 		}
 
@@ -3924,7 +3921,8 @@ export class Core {
 	 * Returns false when no record claims the ID. Every refusal is a `RecordRefusedError`: the task is
 	 * archived already, it exists only on another branch, or the archive has a file of its name.
 	 */
-	async archiveTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<boolean> {
+	async archiveTask(taskId: string, autoCommit?: boolean, readOptions: TaskReadOptions = {}): Promise<boolean> {
+		const options = { ...readOptions, verifyCheckout: readOptions.verifyCheckout ?? (await this.fs.checkoutGuard()) };
 		const task = await this.loadTaskForMutation(taskId, options);
 		if (!task) {
 			await this.refuseTaskOnOtherBranch(taskId, options);
@@ -3937,34 +3935,36 @@ export class Core {
 				// cannot disappear between their active and archived enumerations.
 				// A concurrent archive or demotion may have moved the record before this lock was acquired.
 				const current = await this.loadTaskForMutation(task.id, options);
-				const fromPath = current?.filePath;
-				if (!current || !fromPath) return false;
-				const toPath = join(await this.fs.getArchiveTasksDir(), basename(fromPath));
-				await this.moveRecordFile(
-					fromPath,
-					toPath,
-					() => new TaskFileExistsError(current.id, "archive", basename(toPath)),
-				);
-				this.contentStore?.transitionTask(current.id, { ...current, filePath: toPath, source: "archived" });
-
-				// The file is in the archive from here on. A commit that fails after this point says so,
-				// rather than letting a caller retry an archive that already ran.
-				try {
-					if (await this.shouldAutoCommit(autoCommit)) {
-						// Stage the file move for proper Git tracking
-						const repoRoot = await this.git.stageFileMove(fromPath, toPath);
-						await this.git.commitFiles(`backlog: Archive task ${current.id}`, [fromPath, toPath], repoRoot);
-					}
-				} catch (error) {
-					// The tag is for the browser, which refreshes instead of offering the archive again.
-					throw markRecordAlreadyMoved(
-						new ChangeNotCommittedError(`Task ${current.id} was archived`, error),
-						"archiveState",
-					);
-				}
+				if (!current?.filePath) return false;
+				await this.archiveLockedTask(current, options.verifyCheckout, autoCommit);
 				return true;
 			}),
 		);
+	}
+
+	private async archiveLockedTask(current: Task, verifyCheckout: () => Promise<void>, autoCommit?: boolean) {
+		const fromPath = current.filePath;
+		if (!fromPath) throw new Error("Missing task path");
+		const toPath = join(await this.fs.getArchiveTasksDir(), basename(fromPath));
+		await verifyCheckout();
+		await this.moveRecordFile(fromPath, toPath, () => new TaskFileExistsError(current.id, "archive", basename(toPath)));
+		this.contentStore?.transitionTask(current.id, { ...current, filePath: toPath, source: "archived" });
+
+		// The file is in the archive from here on. A commit that fails after this point says so,
+		// rather than letting a caller retry an archive that already ran.
+		try {
+			if (await this.shouldAutoCommit(autoCommit)) {
+				// Stage the file move for proper Git tracking
+				const repoRoot = await this.git.stageFileMove(fromPath, toPath);
+				await this.git.commitFiles(`backlog: Archive task ${current.id}`, [fromPath, toPath], repoRoot);
+			}
+		} catch (error) {
+			// The tag is for the browser, which refreshes instead of offering the archive again.
+			throw markRecordAlreadyMoved(
+				new ChangeNotCommittedError(`Task ${current.id} was archived`, error),
+				"archiveState",
+			);
+		}
 	}
 
 	/**
@@ -3976,7 +3976,12 @@ export class Core {
 	 * the archive or a draft names it as its parent. The referencing records are written before the
 	 * file is removed. A failure after removal reports that deletion already happened.
 	 */
-	async deleteTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<VacatedTaskResult> {
+	async deleteTask(
+		taskId: string,
+		autoCommit?: boolean,
+		readOptions: TaskReadOptions = {},
+	): Promise<VacatedTaskResult> {
+		const options = { ...readOptions, verifyCheckout: readOptions.verifyCheckout ?? (await this.fs.checkoutGuard()) };
 		const task = await this.loadArchivedTask(taskId, "delete", options);
 		if (!task) return { success: false, cleanedTaskIds: [] };
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
@@ -3993,6 +3998,7 @@ export class Core {
 				if (!current?.filePath) return { success: false, cleanedTaskIds: [] };
 				this.checkDeletionSubtasks(current, cleanup);
 				await this.verifyRemoval(task.id, "delete", cleanup, options.expectedImpact);
+				await options.verifyCheckout?.();
 				const written = await this.writeVacatedIdCleanup(cleanup);
 				cleaned = written.cleanedTaskIds;
 				// unlink removes a symlinked task file as a link; the file it points to is left alone.
@@ -4035,69 +4041,124 @@ export class Core {
 	async restoreAuxiliaryRecord(kind: "draft" | "milestone", id: string, autoCommit?: boolean): Promise<boolean> {
 		return this.changeArchivedAuxiliaryRecord(kind, id, "restore", autoCommit);
 	}
-	async deleteAuxiliaryRecord(kind: "draft" | "milestone", id: string, autoCommit?: boolean): Promise<boolean> {
-		return this.changeArchivedAuxiliaryRecord(kind, id, "delete", autoCommit);
+	private async auxiliaryLinks(kind: "milestone" | "draft", id: string): Promise<LinkChange> {
+		if (kind === "draft") return (task) => draftLinks(task, id);
+		const milestones = [...(await this.fs.listMilestones()), ...(await this.fs.listArchivedMilestones())];
+		const target = milestones.find((m) => entityIdKey("m", m.id) === entityIdKey("m", id));
+		if (!target) throw new RecordRefusedError(`Milestone no longer exists: ${id}`);
+		return (task) => {
+			const value = milestoneKey(task.milestone);
+			if (!value) return null;
+			const byId = milestones.filter((m) => entityIdKey("m", m.id) === entityIdKey("m", value));
+			const matches = byId.length ? byId : milestones.filter((m) => milestoneKey(m.title) === value);
+			if (!matches.includes(target)) return null;
+			if (matches.length !== 1)
+				throw new RecordRefusedError(`Ambiguous milestone on ${task.id}. Resolve it before deletion.`);
+			return { ...task, milestone: undefined };
+		};
+	}
+
+	async previewAuxiliaryDeletion(kind: "draft" | "milestone", id: string) {
+		const list = kind === "draft" ? await this.fs.listArchivedDrafts() : await this.fs.listArchivedMilestones();
+		const prefix = kind === "draft" ? "draft" : "m";
+		const matches = list.filter((row) => entityIdKey(prefix, row.id) === entityIdKey(prefix, id));
+		const record = matches[0];
+		if (!record || matches.length !== 1) throw new RecordRefusedError(`Missing or ambiguous record: ${id}`);
+		const source =
+			kind === "draft" ? (record as Task).filePath : await this.fs.getMilestoneFilePath(record.id, "archived");
+		if (!source) throw new RecordRefusedError(`Cannot locate ${id}`);
+		const cleanup = await this.collectVacatedIdCleanup(record.id, await this.auxiliaryLinks(kind, record.id));
+		return this.describeLinkImpact(record.id, "delete", cleanup, getRecordRevision(await Bun.file(source).text()));
+	}
+
+	async deleteAuxiliaryRecord(
+		kind: "draft" | "milestone",
+		id: string,
+		autoCommit?: boolean,
+		expectedImpact?: string,
+	): Promise<boolean> {
+		return this.changeArchivedAuxiliaryRecord(kind, id, "delete", autoCommit, expectedImpact);
 	}
 	private async changeArchivedAuxiliaryRecord(
 		kind: "draft" | "milestone",
 		id: string,
 		operation: "restore" | "delete",
 		autoCommit?: boolean,
+		expectedImpact?: string,
 	): Promise<boolean> {
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
 		const prefix = kind === "draft" ? "draft" : "m";
 		const key = entityIdKey(prefix, id);
-		const restore = async () =>
-			this.withCreateLock(async () => {
-				const archived = kind === "draft" ? await this.fs.listArchivedDrafts() : await this.fs.listArchivedMilestones();
-				const active = kind === "draft" ? await this.fs.listDraftFilenames() : await this.fs.listMilestones();
-				const activeIds = active.map((record) =>
-					typeof record === "string" ? extractDraftIdFromFilename(record) : record.id,
+		const verifyCheckout = await this.fs.checkoutGuard();
+		const apply = async (cleanup?: VacatedIdCleanup) => {
+			const archived = kind === "draft" ? await this.fs.listArchivedDrafts() : await this.fs.listArchivedMilestones();
+			const active = kind === "draft" ? await this.fs.listDraftFilenames() : await this.fs.listMilestones();
+			const activeIds = active.map((record) =>
+				typeof record === "string" ? extractDraftIdFromFilename(record) : record.id,
+			);
+			const matches = archived.filter((record) => entityIdKey(prefix, record.id) === key);
+			if (matches.length > 1 || activeIds.some((value) => value && entityIdKey(prefix, value) === key))
+				throw new RecordRefusedError(`Cannot ${operation} ${id}: its ID is ambiguous or already active.`);
+			const record = matches[0];
+			if (!record) return false;
+			const source =
+				kind === "draft" ? (record as Task).filePath : await this.fs.getMilestoneFilePath(record.id, "archived");
+			if (!source) return false;
+			const directory = kind === "draft" ? await this.fs.getDraftsDir() : this.fs.milestonesDir;
+			const target = join(directory, basename(source));
+			let changed: string[] = [];
+			await verifyCheckout();
+			if (cleanup) {
+				const impact = await this.describeLinkImpact(
+					record.id,
+					"delete",
+					cleanup,
+					getRecordRevision(await Bun.file(source).text()),
 				);
-				const matches = archived.filter((record) => entityIdKey(prefix, record.id) === key);
-				if (matches.length > 1 || activeIds.some((value) => value && entityIdKey(prefix, value) === key))
-					throw new RecordRefusedError(`Cannot ${operation} ${id}: its ID is ambiguous or already active.`);
-				const record = matches[0];
-				if (!record) return false;
-				const source =
-					kind === "draft" ? (record as Task).filePath : await this.fs.getMilestoneFilePath(record.id, "archived");
-				if (!source) return false;
-				const directory = kind === "draft" ? await this.fs.getDraftsDir() : this.fs.milestonesDir;
-				const target = join(directory, basename(source));
-				if (operation === "delete") await unlink(source);
-				else {
-					await this.moveRecordFile(
-						source,
-						target,
-						() => new RecordRefusedError(`Cannot ${operation} ${id}: destination file already exists.`),
-					);
-				}
-				try {
-					if (autoCommitEnabled) {
-						if (operation === "delete") {
-							await this.stageChangedPath(source);
-							await this.stageChangedPath(target);
-							await this.git.commitFiles(`backlog: Delete ${kind} ${id}`, [source, target]);
-						} else {
-							const root = await this.git.stageFileMove(source, target);
-							await this.git.commitFiles(`backlog: Restore ${kind} ${id}`, [source, target], root);
-						}
+				if (expectedImpact !== undefined && impact.revision !== expectedImpact)
+					throw new RecordRefusedError("Impact changed. Review the preview again.");
+				changed = (await this.writeVacatedIdCleanup(cleanup)).filePaths;
+				await unlink(source);
+			} else {
+				await this.moveRecordFile(
+					source,
+					target,
+					() => new RecordRefusedError(`Cannot ${operation} ${id}: destination file already exists.`),
+				);
+			}
+			try {
+				if (autoCommitEnabled) {
+					if (operation === "delete") {
+						await this.stageChangedPath(source);
+						await this.stageChangedPath(target);
+						for (const path of changed) await this.stageChangedPath(path);
+						await this.git.commitFiles(`backlog: Delete ${kind} ${id}`, [source, target, ...changed]);
+					} else {
+						const root = await this.git.stageFileMove(source, target);
+						await this.git.commitFiles(`backlog: Restore ${kind} ${id}`, [source, target], root);
 					}
-				} catch (error) {
-					throw new ChangeNotCommittedError(
-						`${kind} ${id} was ${operation === "delete" ? "deleted" : "restored"}`,
-						error,
-					);
 				}
-				return true;
-			});
+			} catch (error) {
+				throw new ChangeNotCommittedError(
+					`${kind} ${id} was ${operation === "delete" ? "deleted" : "restored"}`,
+					error,
+				);
+			}
+			return true;
+		};
+		const restore = () => this.withCreateLock(() => apply());
 		if (kind === "draft") {
-			const records = await this.fs.listArchivedDrafts();
-			const record = records.find((record) => entityIdKey("draft", record.id) === key);
-			if (!record?.filePath) return false;
-			return this.fs.withDraftLock({ filePath: record.filePath, canonicalId: record.id }, restore);
+			const row = (await this.fs.listArchivedDrafts()).find((record) => entityIdKey("draft", record.id) === key);
+			if (!row?.filePath) return false;
+			if (operation === "restore")
+				return this.fs.withDraftLock({ filePath: row.filePath, canonicalId: row.id }, restore);
+			return this.withVacatedIdCleanup({ id: row.id, filePath: row.filePath, kind }, row.id, apply, () =>
+				this.auxiliaryLinks(kind, row.id),
+			);
 		}
-		return restore();
+		if (operation === "restore") return restore();
+		if (!(await this.fs.listArchivedMilestones()).some((m) => entityIdKey("m", m.id) === key)) return false;
+		return this.withVacatedIdCleanup({ id, kind }, id, apply, () => this.auxiliaryLinks(kind, id));
 	}
 
 	async restoreTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<boolean> {
@@ -4242,29 +4303,74 @@ export class Core {
 	 * Neither stops the others. {@link formatCleanupResult} words the result for both callers.
 	 */
 	async archiveTerminalStatusTasks(taskIds: string[]): Promise<CleanupResult> {
-		const config = await this.fs.loadConfig();
-		const statuses = config?.statuses ?? [...DEFAULT_STATUSES];
-		const archivedTaskIds: string[] = [];
-		const skipped: Array<{ taskId: string; reason: string }> = [];
-		const failures: Array<{ taskId: string; reason: string }> = [];
-		const leftTheBoard = "it is no longer on the board";
-		for (const taskId of taskIds) {
+		const verifyCheckout = await this.fs.checkoutGuard();
+		const result: CleanupResult = { archivedTaskIds: [], skipped: [], failures: [] };
+		if (!taskIds.length) return result;
+		const fail = (taskId: string, error: unknown) =>
+			result.failures.push({ taskId, reason: error instanceof Error ? error.message : String(error) });
+		const lookup = (index: TaskIdentityIndex, taskId: string) => {
+			const match = index.resolveForMutation(taskId);
+			if (match.status === "ambiguous") throw new AmbiguousTaskIdError(taskId, match.candidates);
+			if (match.status === "found") return match.task;
+			result.skipped.push({ taskId, reason: "it is no longer on the board" });
+		};
+		const initial = await this.buildWorkingCopyTaskIndex();
+		const selected = new Map<string, Task>();
+		for (const id of taskIds) {
 			try {
-				const task = await this.fs.loadTask(taskId);
-				if (!task) {
-					skipped.push({ taskId, reason: leftTheBoard });
-				} else if (!isTerminalStatus(task.status, statuses)) {
-					skipped.push({ taskId, reason: `its status is now ${task.status}` });
-				} else if (await this.archiveTask(taskId)) {
-					archivedTaskIds.push(taskId);
-				} else {
-					skipped.push({ taskId, reason: leftTheBoard });
-				}
+				const task = lookup(initial, id);
+				if (task) selected.set(id, task);
 			} catch (error) {
-				failures.push({ taskId, reason: error instanceof Error ? error.message : String(error) });
+				fail(id, error);
 			}
 		}
-		return { archivedTaskIds, skipped, failures };
+		const archiveLocked = async (entries: [string, Task][]) => {
+			const current = await this.buildWorkingCopyTaskIndex();
+			const statuses = (await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES;
+			const seen = new Set<string>();
+			for (const [id, selectedTask] of entries) {
+				try {
+					const task = lookup(current, id);
+					if (!task || seen.has(task.id)) continue;
+					seen.add(task.id);
+					if (task.filePath !== selectedTask.filePath)
+						throw new Error("The selected file changed. Preview cleanup again.");
+					if (!isTerminalStatus(task.status, statuses)) {
+						result.skipped.push({ taskId: id, reason: `its status is now ${task.status}` });
+						continue;
+					}
+					await this.archiveLockedTask(task, verifyCheckout);
+					result.archivedTaskIds.push(id);
+				} catch (error) {
+					fail(id, error);
+				}
+			}
+		};
+		// A contended batch splits before any writes so unrelated records can still move.
+		const archiveBatch = async (entries: [string, Task][]): Promise<void> => {
+			if (!entries.length) return;
+			let acquired = false;
+			try {
+				await this.fs.withTaskLocks(
+					entries.map(([, task]) => task),
+					async () => {
+						acquired = true;
+						await this.withCreateLock(() => archiveLocked(entries));
+					},
+				);
+			} catch (error) {
+				if (!acquired && entries.length > 1 && isTaskLockError(error)) {
+					const middle = Math.floor(entries.length / 2);
+					await archiveBatch(entries.slice(0, middle));
+					await archiveBatch(entries.slice(middle));
+				} else for (const [id] of entries) fail(id, error);
+			}
+		};
+		await archiveBatch([...selected]);
+		const order = new Map(taskIds.map((id, i) => [id, i]));
+		for (const items of [result.failures, result.skipped])
+			items.sort((a, b) => (order.get(a.taskId) ?? 0) - (order.get(b.taskId) ?? 0));
+		return result;
 	}
 
 	async archiveDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {
@@ -4284,75 +4390,149 @@ export class Core {
 		return moved !== null;
 	}
 
+	// Promotion by explicit command and by status edit share the same allocation, file move and link rewrite.
+	private async promoteLockedDraft(
+		ref: DraftFileReference,
+		options: {
+			input?: TaskUpdateInput;
+			status?: string;
+			autoCommit?: boolean;
+			verifyCheckout?: () => Promise<void>;
+			force?: boolean;
+			expectedImpact?: string;
+		},
+	): Promise<Task | null> {
+		const id = ref.canonicalId;
+		const verifyCheckout = options.verifyCheckout ?? (await this.fs.checkoutGuard());
+		return this.withVacatedIdCleanup(
+			{ kind: "draft", id, filePath: ref.filePath },
+			id,
+			async (cleanup) => {
+				// Whole-file promotion binds by filename. Editing also requires matching frontmatter.
+				const draft = options.input
+					? (await this.fs.draftReferenceFromPath(ref.filePath)).task
+					: await this.fs.loadDraftFromFile(ref.filePath);
+				if (!draft) return null;
+				const config = await this.fs.loadConfig();
+				const status =
+					options.status ??
+					(!draft.status || draft.status.trim().toLowerCase() === "draft"
+						? config?.defaultStatus || FALLBACK_STATUS
+						: draft.status);
+				if (options.input) {
+					draft.id = id;
+					const { mutated } = await this.applyTaskUpdateInput(
+						draft,
+						{ ...options.input, status: undefined },
+						async () => "Draft",
+					);
+					if (mutated || draft.status !== status) draft.updatedDate = formatUtcTimestamp();
+				}
+				const newId = await this.generateNextId(EntityType.Task, draft.parentTaskId);
+				if (
+					options.expectedImpact !== undefined &&
+					options.expectedImpact !== this.promotionImpact(ref, cleanup, draft, newId).revision
+				)
+					throw new RecordRefusedError("Promotion impact changed. Review the preview again.");
+				const promoted: Task = { ...draft, id: newId, status, filePath: undefined };
+				if (options.input) await validateDependencies(draft.dependencies ?? [], this, promoted);
+				normalizeAssignee(promoted);
+				assertCompletion(promoted, status, config?.statuses ?? DEFAULT_STATUSES, undefined, options.force);
+				const content = await Bun.file(ref.filePath).text();
+				await verifyCheckout();
+				const savedPath = await this.fs.saveTask(promoted, content);
+				await this.finishRecordMove(ref.filePath, savedPath);
+				const saved = await this.fs.loadTask(newId);
+				if (saved) this.contentStore?.upsertTask(saved);
+				const originals = new Map(
+					[...cleanup.originals.tasks, ...cleanup.originals.archivedTasks, ...cleanup.originals.drafts].map((t) => [
+						t.filePath,
+						t,
+					]),
+				);
+				for (const record of vacatedIdCleanupTargets(cleanup)) {
+					const original = originals.get(record.filePath);
+					const linked = original && draftLinks(original, id, newId);
+					if (linked) {
+						record.references = linked.references;
+						record.dependencies = linked.dependencies;
+					}
+				}
+				let changed: string[];
+				try {
+					changed = (await this.writeVacatedIdCleanup(cleanup)).filePaths;
+				} catch (error) {
+					throw new Error(`Promoted ${id} to ${newId}. ${error instanceof Error ? error.message : String(error)}`, {
+						cause: error,
+					});
+				}
+				if (await this.shouldAutoCommit(options.autoCommit)) {
+					try {
+						await this.commitWrittenFile(
+							`backlog: Promote draft ${normalizeId(id, "draft")}`,
+							[ref.filePath],
+							savedPath,
+							changed,
+						);
+					} catch (error) {
+						throw new ChangeNotCommittedError(`Promoted ${id} to ${newId}`, error);
+					}
+				}
+				return saved ?? { ...promoted, filePath: savedPath };
+			},
+			async () => (task) => draftLinks(task, id),
+		);
+	}
+	private promotionImpact(ref: DraftFileReference, cleanup: VacatedIdCleanup, source: Task, newId: string) {
+		const affected = vacatedIdCleanupTargets(cleanup).map((row) => row.id);
+		const revision = getRecordRevision(
+			JSON.stringify([
+				ref.canonicalId,
+				newId,
+				source.revision,
+				affected,
+				vacatedIdCleanupTargets(cleanup).map((t) => [t.filePath, t.revision]),
+			]),
+		);
+		return { oldId: ref.canonicalId, newId, affected, revision };
+	}
+	async previewDraftPromotion(draftId: string) {
+		const filePath = await this.fs.resolveDraftFilePath(draftId);
+		const id = filePath && extractDraftIdFromFilename(basename(filePath));
+		if (!id || !filePath) throw new RecordRefusedError(`Cannot find draft ${draftId}`);
+		const source = await this.fs.loadDraftFromFile(filePath);
+		if (!source) throw new RecordRefusedError(`Cannot read draft ${id}`);
+		const cleanup = await this.collectVacatedIdCleanup(id, (task) => draftLinks(task, id));
+		const newId = await this.generateNextId(EntityType.Task, source.parentTaskId);
+		return this.promotionImpact({ filePath, canonicalId: id }, cleanup, source, newId);
+	}
 	async promoteDraft(
 		draftId: string,
 		autoCommit?: boolean,
 		force?: boolean,
+		expectedImpact?: string,
 	): Promise<{ oldId: string; newId: string } | null> {
 		// Whole-file operation: filename binding decides which file is promoted, so resolution
 		// goes through the file resolver and frontmatter equivalence is not required.
+		const verifyCheckout = await this.fs.checkoutGuard();
 		const sourcePath = await this.fs.resolveDraftFilePath(draftId);
 		if (!sourcePath) return null;
 		const canonicalId = extractDraftIdFromFilename(basename(sourcePath));
 		if (!canonicalId) return null;
 
-		// Hold the draft lock across the read-unlink span so a concurrent edit cannot be omitted
-		// from the promoted task or leave both records on disk. Draft lock first, create lock
-		// second: nothing acquires them in the opposite order, so this cannot deadlock.
-		// "null" means there is no draft to promote: no file, or a file that cannot be read as a
-		// draft. Every other failure, such as a write that is refused because the new task's path is
-		// taken, reaches the caller with its own message.
-		return await this.fs.withDraftLock({ filePath: sourcePath, canonicalId }, async () => {
-			const moved = await this.withCreateLock(async () => {
-				const draft = await this.fs.loadDraftFromFile(sourcePath);
-				if (!draft) return null;
-
-				const config = await this.fs.loadConfig();
-				const newTaskId = await this.generateNextId(EntityType.Task, draft.parentTaskId);
-				const promotedStatus =
-					!draft.status || draft.status.trim().toLowerCase() === "draft"
-						? config?.defaultStatus || FALLBACK_STATUS
-						: draft.status;
-
-				const promotedTask: Task = {
-					...draft,
-					id: newTaskId,
-					status: promotedStatus,
-					// The path must be cleared so the save writes a new file. Left set, the save would take
-					// over the source file, and removing the source afterwards would delete the only copy.
-					filePath: undefined,
-				};
-
-				normalizeAssignee(promotedTask);
-				assertCompletion(promotedTask, promotedStatus, config?.statuses ?? DEFAULT_STATUSES, undefined, force);
-				const savedPath = await this.fs.saveTask(promotedTask, await Bun.file(sourcePath).text());
-				await this.finishRecordMove(sourcePath, savedPath);
-
-				const savedTask = await this.fs.loadTask(promotedTask.id);
-				if (this.contentStore && savedTask) {
-					this.contentStore.upsertTask(savedTask);
-				}
-
-				return { previousPath: sourcePath, savedPath, newId: promotedTask.id };
-			});
-
-			if (moved && (await this.shouldAutoCommit(autoCommit))) {
-				try {
-					await this.commitWrittenFile(
-						`backlog: Promote draft ${normalizeId(draftId, "draft")}`,
-						[moved.previousPath],
-						moved.savedPath,
-					);
-				} catch (error) {
-					throw new ChangeNotCommittedError(`Promoted ${canonicalId} to ${moved.newId}`, error);
-				}
-			}
-
-			return moved ? { oldId: canonicalId, newId: moved.newId } : null;
-		});
+		const task = await this.promoteLockedDraft(
+			{ filePath: sourcePath, canonicalId },
+			{ autoCommit, force, expectedImpact, verifyCheckout },
+		);
+		return task ? { oldId: canonicalId, newId: task.id } : null;
 	}
 
-	async demoteTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<VacatedTaskResult> {
+	async demoteTask(
+		taskId: string,
+		autoCommit?: boolean,
+		readOptions: TaskReadOptions = {},
+	): Promise<VacatedTaskResult> {
+		const options = { ...readOptions, verifyCheckout: readOptions.verifyCheckout ?? (await this.fs.checkoutGuard()) };
 		const task = await this.loadTaskForMutation(taskId, options);
 		if (!task) return { success: false, cleanedTaskIds: [] };
 		// Direct demotion is a read-modify-write too. Hold the task lock across the
@@ -4369,6 +4549,7 @@ export class Core {
 		try {
 			result = await this.withVacatedIdCleanup(task, task.id, async (cleanup) => {
 				await this.verifyRemoval(task.id, "demote", cleanup, options.expectedImpact);
+				await options.verifyCheckout?.();
 				const success = await this.fs.demoteTask(task.id, (previousPath, savedPath, newId) => {
 					demotion.moved = { previousPath, savedPath, newId };
 				});
@@ -4978,6 +5159,7 @@ export class Core {
 	 * @param screen - Optional blessed screen to suspend (for TUI contexts)
 	 */
 	async editTaskInTui(taskId: string, screen: BlessedScreen, selectedTask?: Task): Promise<TuiTaskEditResult> {
+		const verifyCheckout = await this.fs.checkoutGuard();
 		const contextualTask = selectedTask && taskIdsEqual(selectedTask.id, taskId) ? selectedTask : undefined;
 
 		if (contextualTask && isReadOnlyTask(contextualTask)) {
@@ -5093,7 +5275,9 @@ export class Core {
 			return { changed: false, task: editableTask, reason: "not_found" };
 		}
 
+		await verifyCheckout();
 		const opened = await this.openEditor(filePath, screen);
+		await verifyCheckout();
 		if (!opened) {
 			return { changed: false, task: editableTask, reason: "editor_failed" };
 		}
@@ -5159,6 +5343,7 @@ export class Core {
 					if (currentOnDisk !== afterContent) {
 						throw newTaskLockError(canonicalId);
 					}
+					await verifyCheckout();
 					await Bun.write(filePath, stampEditorChanges());
 					const validated = await this.fs.draftReferenceFromPath(filePath);
 					return { changed: true, task: validated.task };
@@ -5176,6 +5361,7 @@ export class Core {
 
 		const outcome = await this.fs.withTaskLock(editableTask, async () => {
 			if ((await Bun.file(filePath).text()) !== afterContent) throw newTaskLockError(editableTask.id);
+			await verifyCheckout();
 			await Bun.write(filePath, stampEditorChanges());
 			return reloadTaskAfterEdit(taskFilePath);
 		});

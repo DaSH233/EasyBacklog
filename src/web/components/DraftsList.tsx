@@ -58,7 +58,13 @@ const DraftsList: React.FC<DraftsListProps> = ({ onEditTask, onNewDraft, dateFor
 
   const handlePromoteDraft = async (draftId: string) => {
     try {
-      const { newId } = await apiClient.promoteDraft(draftId);
+      const preview = await apiClient.previewDraftPromotion(draftId);
+      if (preview.affected.length && !window.confirm(t("Update references from {old} to {next} in {records}?", {
+        old: draftId,
+        next: preview.newId,
+        records: preview.affected.join(", "),
+      }))) return;
+      const { newId } = await apiClient.promoteDraft(draftId, preview.revision);
       setPromoted(`${draftId} → ${newId}`);
       // Reload drafts after successful promotion
       await loadDrafts();

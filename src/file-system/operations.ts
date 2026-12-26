@@ -635,7 +635,7 @@ export class FileSystem {
 		return error instanceof Error ? error : new Error(String(error));
 	}
 
-	private async getGitCommonDir(): Promise<string | null> {
+	private async getGitDirectory(flag: "--git-dir" | "--git-common-dir" = "--git-common-dir"): Promise<string | null> {
 		try {
 			const config = await this.loadConfig();
 			if (config?.filesystemOnly) {
@@ -646,7 +646,7 @@ export class FileSystem {
 		}
 
 		try {
-			const subprocess = Bun.spawn(["git", "rev-parse", "--git-common-dir"], {
+			const subprocess = Bun.spawn(["git", "rev-parse", flag], {
 				cwd: this.projectRoot,
 				stdin: "ignore",
 				stdout: "pipe",
@@ -664,8 +664,20 @@ export class FileSystem {
 		}
 	}
 
+	/** HEAD belongs to the working tree, unlike the common lock directory. */
+	async checkoutGuard() {
+		const directory = this.backlogDir;
+		const gitDir = await this.getGitDirectory("--git-dir");
+		const head = gitDir ? join(gitDir, "HEAD") : undefined;
+		const before = head ? await readFile(head, "utf8") : undefined;
+		return async () => {
+			if (directory !== this.backlogDir || (head && before !== (await readFile(head, "utf8"))))
+				throw new Error("Git checkout changed during the operation. Reload the task before retrying.");
+		};
+	}
+
 	private async getCreateLockTarget(backlogDir: string): Promise<CreateLockTarget> {
-		const commonGitDir = await this.getGitCommonDir();
+		const commonGitDir = await this.getGitDirectory();
 		if (commonGitDir) {
 			return {
 				targetPath: commonGitDir,
@@ -1336,7 +1348,9 @@ export class FileSystem {
 
 	// Draft operations
 	async saveDraft(task: Task, sourceContent?: string): Promise<string> {
-		const { id: draftId, filePath: filepath, loadedFromPath } = await this.resolveTaskWriteTarget(task, true);
+		const { id: draftId, filePath: namedPath, loadedFromPath } = await this.resolveTaskWriteTarget(task, true);
+		const filepath =
+			loadedFromPath && dirname(loadedFromPath) === (await this.getArchiveDraftsDir()) ? loadedFromPath : namedPath;
 		const originalFile = loadedFromPath ? Bun.file(loadedFromPath) : undefined;
 		const originalContent = sourceContent ?? ((await originalFile?.exists()) ? await originalFile?.text() : undefined);
 		// Normalize the draft ID to uppercase before serialization

@@ -503,8 +503,13 @@ export class BacklogServer {
 					},
 					"/api/archive/:kind/:id": {
 						GET: async (req: Request & { params: { kind: string; id: string } }) => {
-							if (req.params.kind !== "tasks") return Response.json({ error: "Unsupported preview" }, { status: 404 });
 							try {
+								const { kind, id } = req.params;
+								if (kind === "drafts" || kind === "milestones")
+									return Response.json(
+										await this.core.previewAuxiliaryDeletion(kind === "drafts" ? "draft" : "milestone", id),
+									);
+								if (kind !== "tasks") return Response.json({ error: "Unsupported preview" }, { status: 404 });
 								return Response.json(await this.core.previewTaskRemoval(req.params.id, "delete"));
 							} catch (error) {
 								return Response.json(
@@ -585,6 +590,7 @@ export class BacklogServer {
 						GET: async () => await this.handleListDrafts(),
 					},
 					"/api/drafts/:id/promote": {
+						GET: async (req: Request & { params: { id: string } }) => this.handlePromoteDraft(req.params.id, req),
 						POST: async (req: Request & { params: { id: string } }) =>
 							await this.handlePromoteDraft(req.params.id, req),
 					},
@@ -1455,16 +1461,21 @@ export class BacklogServer {
 		try {
 			let result: unknown;
 			let cleanedTaskIds: string[] | undefined;
+			const expectedImpact = "expectedImpact" in body ? body.expectedImpact : undefined;
+			if (expectedImpact !== undefined && typeof expectedImpact !== "string")
+				return Response.json({ error: "Invalid preview revision" }, { status: 400 });
 			if (kind === "tasks") {
-				const expectedImpact = "expectedImpact" in body ? body.expectedImpact : undefined;
-				if (expectedImpact !== undefined && typeof expectedImpact !== "string")
-					return Response.json({ error: "Invalid preview revision" }, { status: 400 });
 				const deleted = await this.core.deleteTask(id, undefined, { expectedImpact });
 				result = deleted.success;
 				cleanedTaskIds = deleted.cleanedTaskIds;
 			} else if (kind === "documents") result = await this.core.deleteDocument(id);
 			else if (kind === "drafts" || kind === "milestones")
-				result = await this.core.deleteAuxiliaryRecord(kind === "drafts" ? "draft" : "milestone", id);
+				result = await this.core.deleteAuxiliaryRecord(
+					kind === "drafts" ? "draft" : "milestone",
+					id,
+					undefined,
+					expectedImpact,
+				);
 			else return Response.json({ error: "Unknown archive category" }, { status: 404 });
 			if (!result) return Response.json({ error: `Archived record not found: ${id}` }, { status: 404 });
 			this.broadcastDataUpdated(kind === "milestones" ? "milestones" : "tasks");
@@ -1923,8 +1934,9 @@ export class BacklogServer {
 
 	private async handlePromoteDraft(draftId: string, req?: Request): Promise<Response> {
 		try {
-			const force = (await req?.json().catch(() => null))?.force === true;
-			const success = await this.core.promoteDraft(draftId, undefined, force);
+			if (req?.method === "GET") return Response.json(await this.core.previewDraftPromotion(draftId));
+			const input = await req?.json().catch(() => null);
+			const success = await this.core.promoteDraft(draftId, undefined, input?.force === true, input?.expectedImpact);
 			if (!success) {
 				return Response.json({ error: "Draft not found" }, { status: 404 });
 			}

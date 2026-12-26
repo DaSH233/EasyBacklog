@@ -1,5 +1,5 @@
 import { useTranslation } from "../contexts/LanguageContext";
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import Modal from './Modal';
 import { apiClient } from '../lib/api';
 import StoredDate from './StoredDate';
@@ -38,27 +38,47 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 	const [error, setError] = useState<string | null>(null);
 	const [showConfirmation, setShowConfirmation] = useState(false);
 
+	const request = useRef(0);
+	const executing = useRef(false);
+	useEffect(() => {
+		if (!isOpen) {
+			request.current++;
+			setPreviewTasks([]);
+			setPreviewCount(0);
+			setSelectedAge(null);
+			setIsLoadingPreview(false);
+			setShowConfirmation(false);
+			setError(null);
+		}
+	}, [isOpen]);
 	const handleAgeSelect = async (age: number) => {
+		const token = ++request.current;
+		setShowConfirmation(false);
+		setPreviewTasks([]);
+		setPreviewCount(0);
 		setSelectedAge(age);
 		setError(null);
 		setIsLoadingPreview(true);
 
 		try {
 			const preview = await apiClient.getCleanupPreview(age);
+			if (token !== request.current) return;
 			setPreviewTasks(preview.tasks);
 			setPreviewCount(preview.count);
 			setShowConfirmation(false);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Failed to load preview');
+			if (token !== request.current) return;
+			setError(err instanceof Error ? err.message : "Failed to load preview");
 			setPreviewTasks([]);
 			setPreviewCount(0);
 		} finally {
-			setIsLoadingPreview(false);
+			if (token === request.current) setIsLoadingPreview(false);
 		}
 	};
 
 	const handleExecuteCleanup = async () => {
-		if (previewTasks.length === 0) return;
+		if (executing.current || isLoadingPreview || previewTasks.length === 0) return;
+		executing.current = true;
 
 		setIsExecuting(true);
 		setError(null);
@@ -72,16 +92,19 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 				onSuccess(result.message);
 				handleClose();
 			} else {
-				setError(result.message || 'Cleanup failed');
+				setError(result.message || "Cleanup failed");
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Failed to execute cleanup');
+			setError(err instanceof Error ? err.message : "Failed to execute cleanup");
 		} finally {
+			executing.current = false;
 			setIsExecuting(false);
 		}
 	};
 
 	const handleClose = () => {
+		request.current++;
+		setIsLoadingPreview(false);
 		setSelectedAge(null);
 		setPreviewTasks([]);
 		setPreviewCount(0);
@@ -89,7 +112,6 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 		setShowConfirmation(false);
 		onClose();
 	};
-
 	return (
 		<Modal isOpen={isOpen} onClose={handleClose} title={t("Clean Up Completed Tasks")} maxWidthClass="max-w-3xl">
 			<div className="space-y-6">

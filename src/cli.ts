@@ -4638,6 +4638,8 @@ draftCmd
 draftCmd
 	.command("promote <taskId>")
 	.description("promote draft to task")
+	.option("--preview", "show the proposed task ID and affected references")
+	.option("--expected-impact <revision>", "require the reviewed promotion preview")
 	.option("--json", "print the source and destination IDs as JSON")
 	.option("--force", "allow completion with unchecked items")
 	.action(async (taskId: string, options) => {
@@ -4645,7 +4647,25 @@ draftCmd
 		const core = new Core(cwd);
 		try {
 			// Same as archive: the argument selects the file, so it must not be re-resolved by ID.
-			const result = await core.promoteDraft(taskId, undefined, options.force);
+			let expectedImpact = options.expectedImpact;
+			if (options.preview && expectedImpact !== undefined)
+				throw new Error("Use --expected-impact only when applying a previous preview.");
+			if (options.preview || (expectedImpact === undefined && hasInteractiveTTY && !options.json)) {
+				const preview = await core.previewDraftPromotion(taskId);
+				if (options.json) return printJson({ schemaVersion: 1, kind: "draft-promote-preview", ...preview });
+				if (options.preview || preview.affected.length) {
+					console.log(
+						`${preview.oldId} → ${preview.newId}\nReferences: ${preview.affected.join(", ") || "none"}\nRevision: ${preview.revision}`,
+					);
+					if (options.preview) return;
+					if ((await clack.confirm({ message: "Proceed with these changes?", initialValue: false })) !== true) {
+						console.log(NO_CHANGES_APPLIED);
+						return;
+					}
+				}
+				expectedImpact = preview.revision;
+			}
+			const result = await core.promoteDraft(taskId, undefined, options.force, expectedImpact);
 			if (result) {
 				const oldId = result.oldId;
 				if (options.json) return printJson({ schemaVersion: 1, kind: "draft-promote", oldId, newId: result.newId });

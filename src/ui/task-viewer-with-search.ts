@@ -1528,9 +1528,11 @@ export async function viewTaskEnhanced(
 			await runWithModalGuard(async () => {
 				const draft = task.filePath && dirname(task.filePath) === (await core.filesystem.getDraftsDir());
 				if (draft) {
-					if (!(await openConfirmPopup({ screen, title: "Promote draft", message: `Promote ${task.id} to a task?` })))
+					const preview = await core.previewDraftPromotion(task.id);
+					const message = `Promote ${preview.oldId} to ${preview.newId}?\nUpdate references: ${preview.affected.join(", ") || "none"}`;
+					if (!(await openConfirmPopup({ screen, title: "Promote draft", message: blessed.helpers.escape(message) })))
 						return;
-					const result = await core.promoteDraft(task.id);
+					const result = await core.promoteDraft(task.id, undefined, undefined, preview.revision);
 					if (!result) throw new Error(`Draft ${task.id} not found.`);
 					removeTaskFromCurrentView(task.id);
 					showTransientHelp(` ${task.id} → ${result.newId}`);

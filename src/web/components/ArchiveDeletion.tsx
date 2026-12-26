@@ -36,8 +36,8 @@ export function useArchiveDeletion(
 		setMessage("");
 		try {
 			const impacts = new Map<string, TaskRemovalPreview>();
-			if (category === "tasks") {
-				for (const row of items) impacts.set(row.id, await apiClient.previewTaskRemoval(row.id, "delete"));
+			if (category !== "documents") {
+				for (const row of items) impacts.set(row.id, await apiClient.previewTaskRemoval(row.id, "delete", category));
 			}
 			setPreviews(impacts);
 			setOperation("delete");
