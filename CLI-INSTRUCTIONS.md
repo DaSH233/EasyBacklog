@@ -321,6 +321,7 @@ Task filters match any selected status and require all selected labels, case-ins
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
 | Create draft | `backlog task create "Feature" --draft`             |
+| Inspect draft promotion | `backlog draft promote DRAFT-1 --preview --json` shows the allocated target and affected records. Pass its revision to `backlog draft promote DRAFT-1 --expected-impact <revision>` to reject stale previews. Exact structured references follow the new ID. |
 | Draft flow  | `backlog draft create "Spike GraphQL"` → `backlog draft promote 3.1` |
 | Demote to draft| `backlog task demote <id>` |
 
@@ -379,6 +380,8 @@ Dependents (2 direct, 2 total):
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
 | Overview in plain text | `backlog overview --plain` (board progress, open questions, current, ready, blocked and completed tasks, proposed decisions and drafts) |
+| Period activity | `backlog statistics --days 30 --plain` or `--json`. Accepts 1–3650 days or `all` (default). UTC activity counts each task with an observed completion once, even after reopening. Missing completion dates are excluded from durations. Waiting and blocked counts always use current records. |
+| Board by milestone | `backlog board --milestones`. In move mode, use `[` and `]` to change the target milestone, Enter to confirm, Esc to cancel. |
 | Project overview | `backlog overview` (interactive TUI showing project statistics) |
 
 ## Web Interface
