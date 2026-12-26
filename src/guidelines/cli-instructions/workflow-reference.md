@@ -10,6 +10,10 @@ Archive (`backlog task archive {{TASK_ID:123}}`) moves a task in any status off 
 
 Restore (`backlog task restore {{TASK_ID:123}}`) moves an archived task back to the board with the same ID and the status it had. Restore a task before changing it: editing an archived task fails and names this command.
 
+Use `--preview --json` on `backlog task demote` or `backlog task delete` to review affected records without writing. Replace `--preview` with `--expected-impact <revision>` using the returned revision to guard the write. If the impact changed, review again. Use the returned ID after converting a task or draft. Removed links are not restored on promotion.
+
+`backlog task view {{TASK_ID:123}} --json` exposes `task.workflowHistory`. All selected task labels must match. Workflow history is recorded per file. Checklist numbers refer to the positions at the time of the change. Missing history means earlier changes are unknown. Use visible directories for documents and decisions.
+
 Deleting a task takes two steps: archive it, then run `backlog task delete {{TASK_ID:123}}`. Delete permanently removes the archived task and releases its ID once no other branch or worktree still holds the task. It removes the dependencies and references other tasks and drafts hold to it and names the tasks and drafts it changed. A task whose subtasks still exist, as tasks or as drafts, is not deleted.
 
 Use the CLI for Backlog changes. Never edit task, draft, document, or milestone markdown files directly; commands preserve metadata, relationships, and history.

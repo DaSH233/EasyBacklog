@@ -98,7 +98,7 @@ Mark finished work Done (or the configured final status). During periodic cleanu
 
 `backlog task restore` moves an archived task back to the board with the same ID and the status it had. Archived tasks cannot be edited: `backlog task edit` on one fails and names the restore command, so restore the task first.
 
-Deleting a task takes two steps: archive it, then run `backlog task delete`. Delete permanently removes the archived task and releases its ID once no other branch or worktree still holds the task, so a later task can receive it. It removes the dependencies and references other tasks and drafts hold to the deleted task and prints the tasks and drafts it changed. It asks no question, because archiving is the confirming step. A task that is not archived is not deleted, and neither is a task whose subtasks still exist, as tasks or as drafts.
+Deleting a task takes two steps: archive it, then run `backlog task delete`. Delete permanently removes the archived task and releases its ID once no other branch or worktree still holds the task, so a later task can receive it. It removes the dependencies and references other tasks and drafts hold to the deleted task and prints the tasks and drafts it changed. Interactive deletion asks for confirmation. JSON output and non-interactive scripts do not prompt. A task that is not archived is not deleted, and neither is a task whose subtasks still exist, as tasks or as drafts.
 
 Projects that still hold tasks in a `completed` folder keep working: those tasks are read as archived tasks. `backlog doctor` reports them, and `backlog doctor --fix` moves them into `archive/tasks` without changing file names or IDs. If two records claim one task ID, `backlog doctor` reports the pair and `--fix` gives one of them a new ID; a task on the board always keeps its ID.
 
@@ -121,6 +121,12 @@ The last window has no `Next:` part, and a `--skip` past the end prints only `Sh
 Task comments are append-only discussion entries with optional author labels. Use comments for review questions and collaboration notes; use implementation notes for execution progress and final summary for PR-ready completion notes. Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters.
 
 Task and milestone due dates are calendar days stored as `YYYY-MM-DD`. Use a plain date such as `2026-08-10`; a due date carries no time and no timezone.
+
+### Reviewing changes
+
+Use `backlog task demote 7 --preview --json` or `backlog task delete 7 --preview --json` (archived tasks only). The preview reserves no ID. Each `affected` entry identifies the record, whether a dependency or reference will be removed, and whether the task becomes ready. To apply that review, repeat the same operation with `--expected-impact <revision>` using the returned `revision` in place of `--preview`. Review again if it has changed. Interactive demotion asks before removing links. Both conversions report the old and new IDs. Promoting a draft does not restore removed links.
+
+`backlog task view 7 --plain` shows recorded transitions. In `--json`, `task.workflowHistory` lists UTC events in file order. Each may include a status change and checked or unchecked AC and DoD numbers from that save. A missing history or empty array means earlier changes are unknown. Older clients and direct edits may leave gaps. Repair an invalid `workflow_history` before editing. List and search results omit this field.
 
 ### Stable JSON output
 
@@ -295,6 +301,7 @@ Find tasks and documents across your entire backlog with fuzzy search:
 | Search tasks       | `backlog search "auth"`                        |
 | Filter by status   | `backlog search "api" --status "In Progress"`   |
 | Filter by priority | `backlog search "bug" --priority high`        |
+| Require all task labels | `backlog search "api" --labels red,blue --json` |
 | Combine filters    | `backlog search "web" --status "To Do" --priority medium` |
 | Plain text output  | `backlog search "feature" --plain` (for scripts/AI) |
 | JSON output        | `backlog search "feature" --json` (for structured integrations) |
@@ -306,6 +313,8 @@ Find tasks and documents across your entire backlog with fuzzy search:
 - **Modified-file lookup** -- tasks can record project-root-relative modified files; find them later with `--modified-file`
 - **Interactive filters** -- refine your search in real-time with the TUI
 - **Live filtering** -- see results update as you type (no Enter needed)
+
+Task filters match any selected status and require all selected labels, case-insensitively. For example, `backlog task list --status "To Do,In Progress" --labels red,blue --plain`. Web task lists and search now require every selected label too. Web queries accept repeated and comma-separated values.
 
 ## Draft Workflow
 
@@ -404,6 +413,7 @@ Use `backlog browser --help` for browser startup options. For a background proce
 | Delete doc | `backlog doc delete doc-1` (archived documents only; no prompt; removes the file and releases the ID) |
 
 - Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree.
+- Create and move documents, including decisions, in visible directories. Paths like `v1.1` and `.` work. Hidden subdirectories like `guides/.hidden` cannot be indexed and are rejected before writing.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The created output includes the persisted docs-relative file path, such as `backlog/docs/guides/doc-1 - New-Guide.md`.
 - Use `backlog doc update doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-t/--type`, `--tags`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
 - Use `backlog doc search "query"` for scoped document search with plain text output that includes document IDs and follow-up `backlog doc view <docId>` commands. Use `--limit <number>` to cap results.

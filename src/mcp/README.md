@@ -27,6 +27,8 @@ Omit `content` in `document_create` to start from the selected type's Markdown t
 Use `task_ask` with `id`, `body` and optional `author`. Find tasks awaiting feedback with `task_list` and `needsFeedback: true`. Read the number with `task_view`, then supply `number`, `id` and `body` to `task_answer`. Answers are stored once per question.
 
 - Search `decision_list` by `status` and `search`. Use `decision_view` and `decision_history` with a document `id` to read a decision, trace replacements and check related tasks.
+- To preview a demotion, call `task_edit` with `id`, `status: "Draft"` and `preview: true`. For deletion, call `task_delete` with an archived ID and `preview: true`. Check `affected` and repeat without `preview`, passing `revision` as `expectedImpact`. A conflict requires a fresh preview. Use the new ID after conversion.
+- `task_view` includes recorded status and checklist changes. Checklist numbers describe the list at the time of the change. Earlier history may be unknown. Lists and search omit the history and require every supplied label.
 - Use `decision_create` with `title` and optional `content` to propose a choice. `task_promote_answer` takes the task `id`, question `number` and optional `title` and `decision` overrides. It preserves the answer and returns the same decision on repeat calls. Use the document ID in task `references` to link an existing decision.
 - Use `decision_accept`, `decision_reject` or `decision_supersede` with a document `id` only for a confirmed choice. For `decision_supersede` pass the replacement ID in `by`. The replacement's status stays unchanged.
 

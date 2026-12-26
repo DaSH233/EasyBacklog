@@ -814,6 +814,7 @@ Use `backlog milestone list --json --show-completed` to look up IDs. The version
 | Filter by assignee | `backlog task list -a @sara --plain`         |
 | Archive task       | `backlog task archive 42`                    |
 | Restore archived task | `backlog task restore 42`                 |
+| Preview affected links | `backlog task demote 42 --preview --json` or `backlog task delete 42 --preview --json` |
 | Delete archived task | `backlog task delete 42`                   |
 | Demote to draft    | `backlog task demote 42`                     |
 
