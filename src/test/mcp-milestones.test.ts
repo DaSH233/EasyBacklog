@@ -14,6 +14,13 @@ const getText = (content: unknown[] | undefined, index = 0): string => {
 let TEST_DIR: string;
 let server: McpServer;
 
+// Set up legacy free-text references without going through the assignment validator.
+async function setHistoricalMilestone(milestone: string) {
+	const task = await server.filesystem.loadTask("task-1");
+	if (!task) throw new Error("Missing historical task");
+	await server.updateTask({ ...task, milestone }, false);
+}
+
 async function loadConfigOrThrow(mcpServer: McpServer) {
 	const config = await mcpServer.filesystem.loadConfig();
 	if (!config) {
@@ -152,7 +159,7 @@ describe("MCP milestone tools", () => {
 		expect(cleared?.milestone).toBeUndefined();
 	});
 
-	it("supports title, ID, and unconfigured milestone values via task_create/task_edit", async () => {
+	it("supports IDs and titles and refuses unconfigured milestones", async () => {
 		await server.testInterface.callTool({
 			params: { name: "milestone_add", arguments: { name: "Release 1.0" } },
 		});
@@ -211,7 +218,7 @@ describe("MCP milestone tools", () => {
 		const createdById = await server.getTask("task-2");
 		expect(createdById?.milestone).toBe("m-1");
 
-		await server.testInterface.callTool({
+		const refused = await server.testInterface.callTool({
 			params: {
 				name: "task_create",
 				arguments: {
@@ -221,7 +228,8 @@ describe("MCP milestone tools", () => {
 			},
 		});
 		const createdWithUnconfiguredMilestone = await server.getTask("task-3");
-		expect(createdWithUnconfiguredMilestone?.milestone).toBe("Planned Later");
+		expect(refused.isError).toBe(true);
+		expect(createdWithUnconfiguredMilestone).toBeNull();
 	});
 
 	it("supports numeric milestone aliases for ID-based operations", async () => {
@@ -343,12 +351,20 @@ describe("MCP milestone tools", () => {
 			params: { name: "milestone_add", arguments: { name: "Release 1.0" } },
 		});
 
-		await server.testInterface.callTool({
-			params: {
-				name: "task_create",
-				arguments: { title: "Unconfigured milestone task", milestone: "Unconfigured" },
+		// Historical task-only milestone values remain visible.
+		await server.createTask(
+			{
+				id: "TASK-1",
+				title: "Unconfigured milestone task",
+				status: "To Do",
+				createdDate: "2026-01-01",
+				dependencies: [],
+				labels: [],
+				assignee: [],
+				milestone: "Unconfigured",
 			},
-		});
+			false,
+		);
 
 		const list = await server.testInterface.callTool({
 			params: { name: "milestone_list", arguments: {} },
@@ -673,7 +689,7 @@ describe("MCP milestone tools", () => {
 		await server.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Legacy task", milestone: "Release 1.0" } },
 		});
-		await server.editTask("task-1", { milestone: "Release 1.0" });
+		await setHistoricalMilestone("Release 1.0");
 
 		const rename = await server.testInterface.callTool({
 			params: {
@@ -769,7 +785,7 @@ describe("MCP milestone tools", () => {
 		await server.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Task A", milestone: "Release A" } },
 		});
-		await server.editTask("task-1", { milestone: "Release A" });
+		await setHistoricalMilestone("Release A");
 
 		await server.testInterface.callTool({
 			params: { name: "milestone_rename", arguments: { from: "m-0", to: "Release A Prime" } },
@@ -786,7 +802,7 @@ describe("MCP milestone tools", () => {
 		await server.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Task A", milestone: "Release A" } },
 		});
-		await server.editTask("task-1", { milestone: "0" });
+		await setHistoricalMilestone("0");
 
 		await server.testInterface.callTool({
 			params: { name: "milestone_rename", arguments: { from: "Release A", to: "Release A Prime" } },
@@ -806,7 +822,7 @@ describe("MCP milestone tools", () => {
 		await server.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Old task", milestone: "Shared" } },
 		});
-		await server.editTask("task-1", { milestone: "Shared" });
+		await setHistoricalMilestone("Shared");
 		await server.testInterface.callTool({
 			params: { name: "milestone_archive", arguments: { name: "Shared" } },
 		});
@@ -814,7 +830,7 @@ describe("MCP milestone tools", () => {
 			params: { name: "milestone_add", arguments: { name: "Shared" } },
 		});
 		await server.testInterface.callTool({
-			params: { name: "task_create", arguments: { title: "New task", milestone: "Shared" } },
+			params: { name: "task_create", arguments: { title: "New task", milestone: "m-2" } },
 		});
 
 		const removeById = await server.testInterface.callTool({
@@ -848,7 +864,7 @@ describe("MCP milestone tools", () => {
 		await server.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Active title task", milestone: "m-2" } },
 		});
-		await server.editTask("task-1", { milestone: "0" });
+		await setHistoricalMilestone("0");
 
 		const removeByTitle = await server.testInterface.callTool({
 			params: { name: "milestone_remove", arguments: { name: "m-0" } },
@@ -880,7 +896,7 @@ describe("MCP milestone tools", () => {
 		await server.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Active title task", milestone: "m-2" } },
 		});
-		await server.editTask("task-1", { milestone: "0" });
+		await setHistoricalMilestone("0");
 
 		const renameByTitle = await server.testInterface.callTool({
 			params: { name: "milestone_rename", arguments: { from: "m-0", to: "ID-like title renamed" } },
@@ -955,7 +971,7 @@ describe("MCP milestone tools", () => {
 		await server.testInterface.callTool({
 			params: { name: "milestone_add", arguments: { name: "m-0" } },
 		});
-		await server.editTask("task-1", { milestone: "m-0" });
+		await setHistoricalMilestone("m-0");
 
 		const listed = await server.testInterface.callTool({
 			params: { name: "milestone_list", arguments: {} },
@@ -969,8 +985,9 @@ describe("MCP milestone tools", () => {
 		await writeLegacyMilestoneFile(server, "m-0", "Shared");
 		await writeLegacyMilestoneFile(server, "m-1", "Shared");
 		await server.testInterface.callTool({
-			params: { name: "task_create", arguments: { title: "Ambiguous title task", milestone: "Shared" } },
+			params: { name: "task_create", arguments: { title: "Ambiguous title task" } },
 		});
+		await setHistoricalMilestone("Shared");
 
 		const listed = await server.testInterface.callTool({
 			params: { name: "milestone_list", arguments: {} },
@@ -1000,7 +1017,7 @@ Milestone: Legacy frontmatter ID
 		expect(getText(add.content)).toContain("(m-8)");
 	});
 
-	it("treats reused title input as the active milestone", async () => {
+	it("refuses reused titles and accepts the explicit active ID", async () => {
 		await server.testInterface.callTool({
 			params: { name: "milestone_add", arguments: { name: "Shared" } },
 		});
@@ -1018,8 +1035,13 @@ Milestone: Legacy frontmatter ID
 		});
 
 		await server.testInterface.callTool({
-			params: { name: "task_create", arguments: { title: "Active task", milestone: "Shared" } },
+			params: { name: "task_create", arguments: { title: "Active task", milestone: "m-2" } },
 		});
+		const refused = await server.testInterface.callTool({
+			params: { name: "task_edit", arguments: { id: "task-2", milestone: "Shared" } },
+		});
+		expect(refused.isError).toBe(true);
+		expect(getText(refused.content)).toContain("Ambiguous milestone");
 		const activeTaskBeforeRemove = await server.getTask("task-2");
 		expect(activeTaskBeforeRemove?.milestone).toBe("m-2");
 

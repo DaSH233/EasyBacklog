@@ -818,6 +818,7 @@ describe("MCP task tools (MVP)", () => {
 	});
 
 	it("filters task_list by milestone using closest matching and combines with status", async () => {
+		for (const name of ["Release-1", "Release-2", "Roadmap Alpha"]) await mcpServer.filesystem.createMilestone(name);
 		await mcpServer.testInterface.callTool({
 			params: {
 				name: "task_create",
@@ -904,6 +905,7 @@ describe("MCP task tools (MVP)", () => {
 	});
 
 	it("applies milestone filtering in task_list draft status path", async () => {
+		for (const name of ["draft-alpha", "draft-beta"]) await mcpServer.filesystem.createMilestone(name);
 		await mcpServer.testInterface.callTool({
 			params: {
 				name: "task_create",

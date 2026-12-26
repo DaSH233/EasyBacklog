@@ -8,15 +8,16 @@ interface ChipInputProps {
   label: string;
   name: string;
   disabled?: boolean;
+  suggestions?: string[];
 }
 
-const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, label, name, disabled }) => {
+const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, label, name, disabled, suggestions }) => {
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState('');
   const inputId = `chip-input-${name}`;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return;
+    if (disabled || e.nativeEvent.isComposing) return;
     if ((e.key === 'Enter' || e.key === ',') && inputValue.trim()) {
       e.preventDefault();
       const newValue = inputValue.trim();
@@ -84,6 +85,7 @@ const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, lab
             </span>
           ))}
           <input
+            list={suggestions?.length ? `${inputId}-suggestions` : undefined}
             id={inputId}
             type="text"
             value={inputValue}
@@ -93,6 +95,11 @@ const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, lab
             className="flex-1 min-w-[2ch] outline-none text-sm bg-transparent text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
             disabled={disabled}
           />
+          {suggestions?.length ? <datalist id={`${inputId}-suggestions`}>
+            {suggestions
+              .filter(item => !value.some(label => label.toLowerCase() === item.toLowerCase()))
+              .map(item => <option key={item} value={item} />)}
+          </datalist> : null}
         </div>
       </div>
     </div>

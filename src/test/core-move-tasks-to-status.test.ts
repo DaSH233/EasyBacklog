@@ -36,6 +36,7 @@ beforeEach(async () => {
 	await $`git init -b main`.cwd(TEST_DIR).quiet();
 	core = new Core(TEST_DIR);
 	await initializeTestProject(core, "Batch Move Test Project");
+	await core.filesystem.createMilestone("Release 1");
 });
 
 afterEach(async () => {
@@ -159,7 +160,7 @@ describe("Core.moveTasksToStatus", () => {
 
 		expect(result.failures).toHaveLength(0);
 		const task = await core.filesystem.loadTask("task-1");
-		expect(task?.milestone).toBe("Release 1");
+		expect(task?.milestone).toBe("m-0");
 		expect(task?.ordinal).toBe(500);
 	});
 
@@ -255,7 +256,7 @@ describe("Core.moveTasksToStatus", () => {
 			for (const id of ["task-1", "task-2", "task-3"]) {
 				const task = await core.filesystem.loadTask(id);
 				expect(task?.status).toBe("In Progress");
-				expect(task?.milestone).toBe("Release 1");
+				expect(task?.milestone).toBe("m-0");
 			}
 		});
 
@@ -267,7 +268,7 @@ describe("Core.moveTasksToStatus", () => {
 				targetMilestone: "Release 1",
 				autoCommit: false,
 			});
-			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe("Release 1");
+			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe("m-0");
 
 			await core.moveTasksToStatus({
 				taskIds: ["task-1"],
@@ -281,7 +282,7 @@ describe("Core.moveTasksToStatus", () => {
 
 		it("scopes append ordering to the target lane instead of the whole status", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
-			await core.createTask(buildTask("task-3", "In Progress", 1000, { milestone: "Release 1" }), false);
+			await core.createTask(buildTask("task-3", "In Progress", 1000, { milestone: "m-0" }), false);
 			// Same status, different lane, and no ordinal: a drop into Release 1 must not touch it.
 			await core.createTask(buildTask("task-4", "In Progress", undefined, { milestone: "Release 2" }), false);
 
@@ -295,7 +296,7 @@ describe("Core.moveTasksToStatus", () => {
 			expect(result.failures).toHaveLength(0);
 			expect(result.changedTasks.map((task) => task.id)).toEqual(["TASK-1"]);
 			const moved = await core.filesystem.loadTask("task-1");
-			expect(moved?.milestone).toBe("Release 1");
+			expect(moved?.milestone).toBe("m-0");
 			expect(moved?.ordinal ?? 0).toBeGreaterThan(1000);
 			// The other lane keeps its ordinal-less card exactly as it was.
 			expect((await core.filesystem.loadTask("task-4"))?.ordinal).toBeUndefined();
@@ -314,7 +315,7 @@ describe("Core.moveTasksToStatus", () => {
 
 			const task = await core.filesystem.loadTask("task-1");
 			expect(task?.status).toBe("Done");
-			expect(task?.milestone).toBe("Release 1");
+			expect(task?.milestone).toBe("m-0");
 		});
 	});
 

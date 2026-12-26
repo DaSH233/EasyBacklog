@@ -1917,7 +1917,7 @@ export async function createTaskPopup(
 		style: {
 			border: { fg: "gray" },
 		},
-		keys: true,
+		autoFocus: false,
 		tags: true,
 		autoPadding: true,
 	});
@@ -2005,10 +2005,7 @@ export async function createTaskPopup(
 		screen.render();
 	};
 
-	popup.key(["escape", "q", "C-c"], () => {
-		closePopup();
-		return false;
-	});
+	popup.on("element click", () => false);
 
 	contentArea.on("focus", () => {
 		const popupStyle = popup.style as { border?: { fg?: string } };
@@ -2022,7 +2019,7 @@ export async function createTaskPopup(
 		screen.render();
 	});
 
-	contentArea.key(["escape"], () => {
+	contentArea.key(["escape", "q", "C-c"], () => {
 		closePopup();
 		return false;
 	});

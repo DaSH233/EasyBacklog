@@ -56,6 +56,7 @@ describe("BacklogServer batch move endpoint", () => {
 		});
 
 		await core.createTask(makeTask({ id: "task-1", ordinal: 1000 }), false);
+		await core.filesystem.createMilestone("Release 1");
 		await core.createTask(makeTask({ id: "task-2", ordinal: 2000 }), false);
 
 		server = new BacklogServer(TEST_DIR);
@@ -132,8 +133,8 @@ describe("BacklogServer batch move endpoint", () => {
 
 		expect(status).toBe(200);
 		expect(payload.success).toBe(true);
-		expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe("Release 1");
-		expect((await core.filesystem.loadTask("task-2"))?.milestone).toBe("Release 1");
+		expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe("m-0");
+		expect((await core.filesystem.loadTask("task-2"))?.milestone).toBe("m-0");
 	});
 
 	it("clears the milestone for the no-milestone lane and leaves it alone when unnamed", async () => {
@@ -143,7 +144,7 @@ describe("BacklogServer batch move endpoint", () => {
 		await postMove({ taskIds: ["task-2"], targetStatus: "Done" });
 
 		expect((await core.filesystem.loadTask("task-1"))?.milestone).toBeUndefined();
-		expect((await core.filesystem.loadTask("task-2"))?.milestone).toBe("Release 1");
+		expect((await core.filesystem.loadTask("task-2"))?.milestone).toBe("m-0");
 	});
 
 	it("rejects a request without task IDs", async () => {

@@ -37,7 +37,7 @@ import { documentNotFoundMessage } from "../utils/document-id.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { openInEditor } from "../utils/editor.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
-import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
+import { InvalidMilestoneError } from "../utils/milestone-storage.ts";
 import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
 import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
 import {
@@ -278,6 +278,7 @@ export async function findNextAvailablePort(startPort: number, maxPort = MAX_POR
 }
 
 function taskWriteProblem(error: unknown): Response | null {
+	if (error instanceof InvalidMilestoneError) return Response.json({ error: error.message }, { status: 400 });
 	if (error instanceof TaskCompletionConflict)
 		return Response.json({ error: error.reason, code: "TASK_COMPLETION", unchecked: error.unchecked }, { status: 409 });
 	return null;
@@ -309,14 +310,6 @@ export class BacklogServer {
 
 	constructor(projectPath: string) {
 		this.core = new Core(projectPath, { enableWatchers: true });
-	}
-
-	private async resolveMilestoneInput(milestone: string): Promise<string> {
-		const [activeMilestones, archivedMilestones] = await Promise.all([
-			this.core.filesystem.listMilestones(),
-			this.core.filesystem.listArchivedMilestones(),
-		]);
-		return resolveMilestoneInputForStorage(milestone, activeMilestones, archivedMilestones);
 	}
 
 	private async ensureServicesReady(): Promise<void> {
@@ -1118,8 +1111,7 @@ export class BacklogServer {
 		const disableDefinitionOfDoneDefaults = Boolean(payload.disableDefinitionOfDoneDefaults);
 
 		try {
-			const milestone =
-				typeof payload.milestone === "string" ? await this.resolveMilestoneInput(payload.milestone) : undefined;
+			const milestone = typeof payload.milestone === "string" ? payload.milestone : undefined;
 
 			const { task: createdTask } = await this.core.createTaskFromInput({
 				force: payload.force === true,
@@ -1301,11 +1293,7 @@ export class BacklogServer {
 		}
 
 		if ("milestone" in updates && (typeof updates.milestone === "string" || updates.milestone === null)) {
-			if (typeof updates.milestone === "string") {
-				updateInput.milestone = await this.resolveMilestoneInput(updates.milestone);
-			} else {
-				updateInput.milestone = updates.milestone;
-			}
+			updateInput.milestone = updates.milestone;
 		}
 
 		if ("labels" in updates && Array.isArray(updates.labels)) {

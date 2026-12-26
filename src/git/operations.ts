@@ -795,21 +795,21 @@ export class GitOperations {
 	}
 
 	/**
-	 * List recent branch names and immutable tips in one Git process.
+	 * List branch names and immutable tips in one Git process. Omit the age limit to reserve IDs across all refs.
 	 * The result is sorted so callers can use it as a stable ref fingerprint.
 	 */
-	async listRecentBranchTips(daysAgo: number): Promise<GitBranchTip[]> {
+	async listRecentBranchTips(daysAgo?: number): Promise<GitBranchTip[]> {
 		await this.loadConfigIfNeeded();
 		if (this.config?.filesystemOnly) {
 			return [];
 		}
 		try {
-			const since = Date.now() - daysAgo * 24 * 60 * 60 * 1000;
+			const since = daysAgo === undefined ? Number.NEGATIVE_INFINITY : Date.now() - daysAgo * 24 * 60 * 60 * 1000;
 
 			// Build refs to check based on remoteOperations config
 			const refs = ["refs/heads"];
 			if (this.config?.remoteOperations !== false) {
-				refs.push("refs/remotes/origin");
+				refs.push(daysAgo === undefined ? "refs/remotes" : "refs/remotes/origin");
 			}
 
 			// Get local and remote branches with commit dates

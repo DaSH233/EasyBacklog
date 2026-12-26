@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
+import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { taskRow } from "../server/task-rows.ts";
@@ -102,6 +103,113 @@ it("preflights a batch and checks the final merged AC and DoD before any write",
 	const result = await core.updateTaskFromInput(task.id, buildTaskUpdateInput({ title: "After", status: "Done" }));
 	expect(result.acceptanceCriteriaItems?.[0]?.checked).toBe(false);
 	expect(result.status).toBe("Done");
+});
+
+it("rejects unknown or ambiguous assignments while preserving historical task values", async () => {
+	const a = await core.filesystem.createMilestone("Same");
+	await core.filesystem.createMilestone("Same");
+	await expect(core.createTaskFromInput({ title: "bad", milestone: "Same" })).rejects.toThrow("Ambiguous");
+	const { task } = await core.createTaskFromInput({ title: "ok", milestone: a.id });
+	await expect(core.updateTaskFromInput(task.id, { title: "changed", milestone: "Missing" })).rejects.toThrow(
+		"Milestone not found",
+	);
+	expect((await core.filesystem.loadTask(task.id))?.title).toBe("ok");
+	await core.filesystem.saveTask({ ...task, milestone: "Historical" });
+	expect((await core.updateTaskFromInput(task.id, { title: "kept" })).milestone).toBe("Historical");
+	const result = await run("milestone", "list", "--max-count", "1", "--json");
+	expect(result.exitCode).toBe(0);
+	const list = JSON.parse(result.stdout.toString());
+	expect(list.kind).toBe("milestone-list");
+	expect(list.milestones).toHaveLength(1);
+	expect(list.nextSkip).toBe(1);
+});
+
+it("reserves active and archived milestone numbers across local branches with remote operations disabled", async () => {
+	await $`git init -b main`.cwd(dir).quiet();
+	const config = await core.filesystem.loadConfig();
+	if (!config) throw new Error("missing config");
+	await core.filesystem.saveConfig({ ...config, filesystemOnly: false, remoteOperations: false });
+	const commit = async () => {
+		await $`git add backlog`.cwd(dir).quiet();
+		await $`git -c user.name=Test -c user.email=test@example.invalid commit -m fixture`.cwd(dir).quiet();
+	};
+	await commit();
+	await $`git switch -c feature`.cwd(dir).quiet();
+	const first = await core.filesystem.createMilestone("First");
+	await commit();
+	await $`git switch main`.cwd(dir).quiet();
+	const second = await core.filesystem.createMilestone("Second");
+	expect(first.id).toBe("m-0");
+	expect(second.id).toBe("m-1");
+	// The frontmatter, including in another branch's archive, owns the number.
+	await core.filesystem.archiveMilestone(second.id);
+	const archived = await core.filesystem.getMilestoneFilePath(second.id, "archived");
+	if (!archived) throw new Error("Missing archived milestone");
+	await Bun.write(archived, (await Bun.file(archived).text()).replace("id: m-1", "id: m-07"));
+	await commit();
+	await $`git switch feature`.cwd(dir).quiet();
+	expect((await core.filesystem.createMilestone("Third")).id).toBe("m-8");
+});
+
+it("reserves uncommitted milestone numbers across linked worktrees", async () => {
+	await $`git init -b main`.cwd(dir).quiet();
+	const config = await core.filesystem.loadConfig();
+	if (!config) throw new Error("missing config");
+	await core.filesystem.saveConfig({ ...config, filesystemOnly: false, remoteOperations: false });
+	await $`git add backlog`.cwd(dir).quiet();
+	await $`git -c user.name=Test -c user.email=test@example.invalid commit -m base`.cwd(dir).quiet();
+	await $`git worktree add -b second linked`.cwd(dir).quiet();
+	const other = new Core(join(dir, "linked"));
+	try {
+		const created = await other.filesystem.createMilestone("On second");
+		expect(created.id).toBe("m-0");
+		expect((await core.filesystem.createMilestone("On main")).id).toBe("m-1");
+		await core.filesystem.archiveMilestone("m-1");
+		expect((await other.filesystem.createMilestone("Next")).id).toBe("m-2");
+	} finally {
+		other.disposeContentStore();
+	}
+});
+
+it("keeps a single task identity after squash and amend on a branch with the same task path", async () => {
+	await $`git init -b main`.cwd(dir).quiet();
+	await $`git config user.name Test`.cwd(dir).quiet();
+	await $`git config user.email test@example.invalid`.cwd(dir).quiet();
+	const config = await core.filesystem.loadConfig();
+	if (!config) throw new Error("missing config");
+	await core.filesystem.saveConfig({
+		...config,
+		filesystemOnly: false,
+		remoteOperations: false,
+		checkActiveBranches: true,
+	});
+	await $`git add backlog`.cwd(dir).quiet();
+	await $`git commit -m base`.cwd(dir).quiet();
+	await $`git switch -c feature`.cwd(dir).quiet();
+	const { task } = await core.createTaskFromInput({ title: "Squashed", description: "First" }, false);
+	await $`git add backlog`.cwd(dir).quiet();
+	await $`git commit -m create`.cwd(dir).quiet();
+	await $`git switch main`.cwd(dir).quiet();
+	await $`git merge --squash feature`.cwd(dir).quiet();
+	await core.filesystem.saveTask({ ...task, description: "Squash edit" });
+	await $`git add backlog`.cwd(dir).quiet();
+	await $`git commit -m squash`.cwd(dir).quiet();
+	const verify = async () => {
+		const reader = new Core(dir);
+		try {
+			const store = await reader.getContentStore();
+			expect(store.getTaskCorpusSnapshot().branchStateEntries?.some((entry) => entry.branch === "feature")).toBe(true);
+			expect(store.resolveTaskForRead(task.id).status).toBe("found");
+			expect(store.getTasks()).toHaveLength(1);
+		} finally {
+			reader.disposeContentStore();
+		}
+	};
+	await verify();
+	await core.filesystem.saveTask({ ...task, description: "Amend edit" });
+	await $`git add backlog`.cwd(dir).quiet();
+	await $`git commit --amend --no-edit`.cwd(dir).quiet();
+	await verify();
 });
 
 it("rejects multiline defaults and DoD before writing even through the low-level serializers", async () => {

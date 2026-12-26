@@ -1,3 +1,4 @@
+import ChipInput from "../web/components/ChipInput";
 import { apiClient, CompletionCancelled } from "../web/lib/api";
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -130,6 +131,19 @@ it("rejects multiline input when used for Definition of Done", async () => {
 	});
 	expect(saved).toEqual([]);
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain("single line");
+});
+
+it("suggests unselected project labels without limiting free text", async () => {
+	await act(async () =>
+		root.render(
+			<ChipInput name="labels" label="Labels" value={["UI"]} suggestions={["ui", "API"]} onChange={() => {}} />,
+		),
+	);
+	const input = container.querySelector("input");
+	expect(input?.getAttribute("list")).toBe("chip-input-labels-suggestions");
+	expect(Array.from(container.querySelectorAll("datalist option"), (opt) => opt.getAttribute("value"))).toEqual([
+		"API",
+	]);
 });
 
 it("cancels a board drop without a second request and only retries after confirmation", async () => {

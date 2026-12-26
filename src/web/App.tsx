@@ -936,6 +936,7 @@ function AppContent() {
         onSubmit={handleSubmitTask}
         onArchive={editingTask ? () => handleArchiveTask(editingTask.id) : undefined}
         onDependencyCleanup={reportDependencyCleanup}
+        availableLabels={availableLabels}
         availableStatuses={isDraftMode ? ['Draft', ...statuses] : statuses}
         availableTasks={tasks}
         decisions={docs.filter(doc => doc.type === "decision" && !doc.archived)}

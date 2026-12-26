@@ -110,7 +110,6 @@ import {
 	type McpClientSetupKey,
 	runMcpClientSetupCommand,
 } from "./utils/mcp-client-setup.ts";
-import { resolveMilestoneInputForStorage } from "./utils/milestone-storage.ts";
 import {
 	DRAFT_PREFIX,
 	getTaskPrefixError,
@@ -832,14 +831,6 @@ function validateTaskListFlags(
 	);
 }
 
-async function resolveCliMilestoneInput(core: Core, milestone: string): Promise<string> {
-	const [activeMilestones, archivedMilestones] = await Promise.all([
-		core.filesystem.listMilestones(),
-		core.filesystem.listArchivedMilestones(),
-	]);
-	return resolveMilestoneInputForStorage(milestone, activeMilestones, archivedMilestones);
-}
-
 // Helper function to process multiple AC operations
 /**
  * Processes --ac and --acceptance-criteria options to extract acceptance criteria
@@ -896,6 +887,15 @@ if (process.platform === "win32") {
 		process.env.TERM = "xterm-256color";
 	}
 }
+
+// When the reader of stdout goes away early, as in `backlog task view TASK-1 --json | head -1`, the next
+// stdout write fails with EPIPE. That is normal shell use and nobody is left to read the rest, so every
+// command ends quietly here with the status it has already set: 0 unless it reported a failure.
+// Other stdout errors, such as a full disk, still crash.
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+	if (error.code !== "EPIPE") throw error;
+	process.exit();
+});
 
 // Auto-plain fallback for commands that otherwise launch interactive UIs.
 // Require both stdin and stdout to be TTY before attempting an interactive experience.
@@ -2068,7 +2068,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("--notes <text>", "add implementation notes")
 	.option("--final-summary <text>", "add final summary")
 	.option("--ordinal <number>", "set task ordinal for custom ordering")
-	.option("-m, --milestone <milestone>", "assign task to milestone by ID or title")
+	.option("-m, --milestone <milestone>", "assign an existing milestone by ID or unique title")
 	.option("--force", "allow completion with unchecked items")
 	.option("--draft")
 	.option("-p, --parent <taskId>", "specify existing parent task ID, not a milestone ID")
@@ -2168,8 +2168,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 
 		try {
 			const criteria = processAcceptanceCriteriaOptions(options);
-			const milestone =
-				typeof options.milestone === "string" ? await resolveCliMilestoneInput(core, options.milestone) : undefined;
+			const milestone = typeof options.milestone === "string" ? options.milestone : undefined;
 			const { task, filePath } = await core.createTaskFromInput({
 				title: title ?? "",
 				description: options.description || options.desc ? String(options.description || options.desc) : undefined,
@@ -3415,7 +3414,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 
 	let milestoneValue: string | null | undefined;
 	if (typeof options.milestone === "string") {
-		milestoneValue = await resolveCliMilestoneInput(core, options.milestone);
+		milestoneValue = options.milestone;
 	} else if (options.clearMilestone) {
 		milestoneValue = null;
 	}
@@ -3790,7 +3789,7 @@ function configureEditCommand(cmd: Command) {
 		.option("--due-date <date>", "set due date (YYYY-MM-DD)")
 		.option("--clear-due-date", "clear task due date")
 		.option("--ordinal <number>", "set task ordinal for custom ordering")
-		.option("-m, --milestone <milestone>", "assign task to milestone by ID or title")
+		.option("-m, --milestone <milestone>", "assign an existing milestone by ID or unique title")
 		.option("--clear-milestone", "clear task milestone assignment")
 		.option("--plain", "use plain text output after editing")
 		.option(
@@ -4484,7 +4483,7 @@ const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
 		{ name: "clear-labels", type: "Boolean", description: "Remove all labels" },
 		{ name: "priority", type: "String", description: "Set priority (configured priorities)" },
 		{ name: "ordinal", type: "Number", description: "Set ordinal for custom ordering" },
-		{ name: "milestone", type: "String", description: "Assign to milestone by ID or title" },
+		{ name: "milestone", type: "String", description: "Assign an existing milestone by ID or unique title" },
 		{ name: "clear-milestone", type: "Boolean", description: "Clear the milestone assignment" },
 		{
 			name: "ac",
@@ -4611,6 +4610,7 @@ const milestoneListCommand = addHelpSchema(milestoneCmd.command("list"), {
 	reads: "Milestone files and local task milestone values",
 	required: [],
 	optional: [
+		{ name: "json", type: "Boolean", description: "Print versioned milestone JSON" },
 		{ name: "show-completed", type: "Boolean", description: "Include completed milestones" },
 		...LIST_WINDOW_HELP_FIELDS,
 		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
@@ -4621,11 +4621,12 @@ const milestoneListCommand = addHelpSchema(milestoneCmd.command("list"), {
 	.description("list milestones with completion status")
 	.option("--show-completed", "show completed milestones");
 addListWindowOptions(milestoneListCommand)
+	.option("--json", "print versioned machine-readable JSON output")
 	.option("--plain", "use plain text output")
-	.action(async (options: ListWindowOptions & { showCompleted?: boolean; plain?: boolean }) => {
+	.action(async (options: ListWindowOptions & ReadOutputOptions & { showCompleted?: boolean }) => {
 		const listOutput = resolveListOutput(options, milestoneListCommand);
 		if (!listOutput) return;
-		// Milestones have no interactive view, so every output mode prints text.
+
 		const { listWindow } = listOutput;
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
@@ -4656,6 +4657,27 @@ addListWindowOptions(milestoneListCommand)
 
 		const showCompleted = Boolean(options.showCompleted || process.argv.includes("--show-completed"));
 		const listedMilestones = showCompleted ? [...active, ...completed] : active;
+		if (listOutput.outputMode === "json") {
+			const page = selectListWindow(listedMilestones, listWindow);
+			const index = new Map([...milestones, ...archivedMilestones].map((m) => [milestoneKey(m.id), m]));
+			printJson({
+				schemaVersion: 1,
+				kind: "milestone-list",
+				milestones: page.items.map((bucket) => {
+					const record = index.get(milestoneKey(bucket.milestone ?? bucket.label));
+					return {
+						id: record?.id ?? null,
+						title: record?.title ?? bucket.label,
+						dueDate: record?.dueDate,
+						doneCount: bucket.doneCount,
+						total: bucket.total,
+						isCompleted: bucket.isCompleted,
+					};
+				}),
+				...(page.cut && { total: page.total, nextSkip: page.nextSkip }),
+			});
+			return;
+		}
 		// Section headings keep their full counts.
 		printListWindow(listedMilestones, listWindow, (listed, page) => {
 			const prints = milestoneSectionsInWindow(page, active.length, showCompleted && completed.length > 0);

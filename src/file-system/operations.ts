@@ -11,6 +11,7 @@ import {
 	DEFAULT_STATUSES,
 	FALLBACK_STATUS,
 } from "../constants/index.ts";
+import { GitOperations } from "../git/operations.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import { parseDocument, parseMilestone, parseTask, TaskDependenciesParseError } from "../markdown/parser.ts";
 import { serializeDocument, serializeTask } from "../markdown/serializer.ts";
@@ -1924,6 +1925,74 @@ ${rawContent.trim()}
 		}
 	}
 
+	private milestoneNumber(file: string, content?: string): number | null {
+		if (content) {
+			try {
+				const id = parseMilestone(content).id.match(/^m-(\d+)$/i)?.[1];
+				if (id) return Number(id);
+			} catch {
+				// A malformed record still reserves its filename.
+			}
+		}
+		const number = basename(file).match(/^m-(\d+)/i)?.[1];
+		return number ? Number(number) : null;
+	}
+
+	/** Check both committed refs and the uncommitted files in each worktree under the common creation lock. */
+	private async reservedMilestoneNumbers(): Promise<number[]> {
+		const config = await this.loadConfig();
+		const folders = [DEFAULT_DIRECTORIES.MILESTONES, DEFAULT_DIRECTORIES.ARCHIVE_MILESTONES];
+		const roots = new Set([resolve(this.backlogDir)]);
+		const ids: number[] = [];
+		const reserve = (file: string, content?: string) => {
+			const id = this.milestoneNumber(file, content);
+			if (id !== null) ids.push(id);
+		};
+		if (!config?.filesystemOnly) {
+			const git = new GitOperations(this.rootDir, config);
+			const repo = await git.getRepositoryRoot();
+			if (repo) {
+				const relativePath = relative(repo, this.backlogDir);
+				if (!relativePath.startsWith("..") && !isAbsolute(relativePath)) {
+					for (const root of await git.listWorktreePaths()) roots.add(resolve(root, relativePath));
+				}
+				if (config?.remoteOperations !== false) await git.fetch().catch(() => undefined);
+				const tips = await git.listRecentBranchTips();
+				for (const commit of new Set(tips.map((tip) => tip.commit))) {
+					const paths = (
+						await Promise.all(folders.map((folder) => git.listFilesInTree(commit, `${this.backlogDirName}/${folder}`)))
+					)
+						.flat()
+						.filter((path) => /^m-.*\.md$/i.test(basename(path)));
+					const contents = await git.showFiles(commit, paths);
+					for (const path of paths) reserve(path, contents.get(path));
+				}
+			}
+		}
+		for (const root of roots) {
+			for (const folder of folders) {
+				const directory = join(root, folder);
+				const files = await readdir(directory).catch((error) => {
+					if (error?.code === "ENOENT") return [];
+					throw error;
+				});
+				await Promise.all(
+					files
+						.filter((file) => /^m-.*\.md$/i.test(file))
+						.map(async (file) => {
+							reserve(
+								file,
+								await Bun.file(join(directory, file))
+									.text()
+									.catch(() => undefined),
+							);
+						}),
+				);
+			}
+		}
+		return ids;
+	}
+
 	async createMilestone(title: string, description?: string, dueDate?: string): Promise<Milestone> {
 		const normalizedDueDate = normalizeDueDate(dueDate, "Due date");
 		return await this.withCreateLock(async () => {
@@ -1935,38 +2004,7 @@ ${rawContent.trim()}
 			// Find next available milestone ID
 			const archiveMilestonesDir = await this.getArchiveMilestonesDir();
 			await mkdir(archiveMilestonesDir, { recursive: true });
-			const [existingFiles, archivedFiles] = await Promise.all([
-				Array.fromAsync(new Bun.Glob("m-*.md").scan({ cwd: milestonesDir, followSymlinks: true })),
-				Array.fromAsync(new Bun.Glob("m-*.md").scan({ cwd: archiveMilestonesDir, followSymlinks: true })),
-			]);
-			const parseMilestoneId = async (dir: string, file: string): Promise<number | null> => {
-				if (file.toLowerCase() === "readme.md") {
-					return null;
-				}
-				const filepath = join(dir, file);
-				try {
-					const content = await Bun.file(filepath).text();
-					const parsed = parseMilestone(content);
-					const parsedIdMatch = parsed.id.match(/^m-(\d+)$/i);
-					if (parsedIdMatch?.[1]) {
-						return Number.parseInt(parsedIdMatch[1], 10);
-					}
-				} catch {
-					// Fall through to filename-based fallback.
-				}
-				const filenameIdMatch = file.match(/^m-(\d+)/i);
-				if (filenameIdMatch?.[1]) {
-					return Number.parseInt(filenameIdMatch[1], 10);
-				}
-				return null;
-			};
-			const existingIds = (
-				await Promise.all([
-					...existingFiles.map((file) => parseMilestoneId(milestonesDir, file)),
-					...archivedFiles.map((file) => parseMilestoneId(archiveMilestonesDir, file)),
-				])
-			).filter((id): id is number => typeof id === "number" && id >= 0);
-
+			const existingIds = await this.reservedMilestoneNumbers();
 			const nextId = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0;
 			const id = `m-${nextId}`;
 

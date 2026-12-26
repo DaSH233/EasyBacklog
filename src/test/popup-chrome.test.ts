@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { openConfirmPopup } from "../ui/components/confirm-popup.ts";
+import { createTaskPopup } from "../ui/task-viewer-with-search.ts";
 import { createScreen } from "../ui/tui.ts";
 
 type TestWidget = {
@@ -18,6 +19,33 @@ function pressKey(widget: TestWidget | undefined, name: string, ch = ""): void {
 }
 
 describe("popup chrome", () => {
+	for (const key of ["q", "C-c", "escape"])
+		it(`dismisses a focused task with ${key} after a title click`, async () => {
+			const screen = createScreen({ smartCSR: false });
+			const tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+			try {
+				if (!process.stdout.isTTY) Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+				const task = await createTaskPopup(screen, {
+					id: "TASK-1",
+					title: "Click me",
+					createdDate: "2026-01-01",
+					status: "To Do",
+					labels: [],
+					dependencies: [],
+					assignee: [],
+				});
+				if (!task) throw new Error("missing popup");
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				(task.popup as TestWidget).emit?.("click", { x: 1, y: 1 });
+				expect(screen.focused === task.contentArea).toBe(true);
+				pressKey(task.contentArea as TestWidget, key);
+				expect((screen as unknown as { children: unknown[] }).children.includes(task.popup)).toBe(false);
+			} finally {
+				screen.destroy();
+				if (tty) Object.defineProperty(process.stdout, "isTTY", tty);
+				else Reflect.deleteProperty(process.stdout, "isTTY");
+			}
+		});
 	it("keeps a popup larger than the terminal inside the screen", async () => {
 		const screen = createScreen({ smartCSR: false });
 		Object.defineProperty(screen, "width", { configurable: true, value: 30, writable: true });

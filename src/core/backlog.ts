@@ -56,6 +56,7 @@ import { entityIdKey, isAmbiguousIdError } from "../utils/entity-id.ts";
 import { findBacklogRoot } from "../utils/find-backlog-root.ts";
 import { generateNextDocId } from "../utils/id-generators.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
+import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import {
 	buildGlobPattern,
 	extractIdFromFilename,
@@ -377,16 +378,6 @@ function formatMissingDependenciesError(invalid: string[]): Error {
 function crossBranchMoveReason(task: Task, verb: "reordered" | "moved"): string | null {
 	if (!task.branch) return null;
 	return `Task ${task.id} exists in branch "${task.branch}" and cannot be ${verb} from the current branch. Switch to that branch to modify it.`;
-}
-
-/**
- * Normalize the milestone a board move targets. A named lane stores its trimmed name, while the
- * board's no-milestone lane arrives as null or a blank string and clears the field.
- */
-function normalizeTargetMilestone(targetMilestone: string | null | undefined): string | undefined {
-	if (typeof targetMilestone !== "string") return undefined;
-	const trimmed = targetMilestone.trim();
-	return trimmed.length > 0 ? trimmed : undefined;
 }
 
 /**
@@ -2072,6 +2063,13 @@ export class Core {
 		return { indexRestored, workingPathRestored };
 	}
 
+	private async resolveMilestone(value: string | null | undefined, previous?: string): Promise<string | undefined> {
+		const name = value?.trim();
+		if (!name || name === previous) return name || undefined;
+		const [active, archived] = await Promise.all([this.fs.listMilestones(), this.fs.listArchivedMilestones()]);
+		return resolveMilestoneInputForStorage(name, [...active, ...archived]);
+	}
+
 	async createTaskFromInput(input: TaskCreateInput, autoCommit?: boolean): Promise<{ task: Task; filePath?: string }> {
 		if (!input.title || input.title.trim().length === 0) {
 			throw new Error("Title is required to create a task.");
@@ -2079,6 +2077,7 @@ export class Core {
 		assertSectionInputsSafe(input);
 
 		// Determine if this is a draft BEFORE generating the ID
+		const milestone = await this.resolveMilestone(input.milestone);
 		const requestedStatus = input.status?.trim();
 		const isDraft = requestedStatus?.toLowerCase() === "draft";
 		const requestedParentTaskId = input.parentTaskId?.trim();
@@ -2179,10 +2178,7 @@ export class Core {
 				...(type && { type }),
 				...(project && { project }),
 				...(typeof ordinal === "number" && { ordinal }),
-				...(typeof input.milestone === "string" &&
-					input.milestone.trim().length > 0 && {
-						milestone: input.milestone.trim(),
-					}),
+				...(milestone && { milestone }),
 				...(typeof input.description === "string" && { description: input.description }),
 				...(typeof input.implementationPlan === "string" && { implementationPlan: input.implementationPlan }),
 				...(typeof input.implementationNotes === "string" && { implementationNotes: input.implementationNotes }),
@@ -2415,8 +2411,7 @@ export class Core {
 		}
 
 		if (input.milestone !== undefined) {
-			const normalizedMilestone =
-				input.milestone === null ? undefined : input.milestone.trim().length > 0 ? input.milestone.trim() : undefined;
+			const normalizedMilestone = await this.resolveMilestone(input.milestone, task.milestone);
 			if ((task.milestone ?? undefined) !== normalizedMilestone) {
 				if (normalizedMilestone === undefined) {
 					delete task.milestone;
@@ -3462,7 +3457,7 @@ export class Core {
 			params.force,
 		);
 		const hasTargetMilestone = params.targetMilestone !== undefined;
-		const normalizedTargetMilestone = normalizeTargetMilestone(params.targetMilestone);
+		const normalizedTargetMilestone = await this.resolveMilestone(params.targetMilestone, movedTask.milestone);
 
 		// Calculate target index within the valid tasks list
 		const validOrderedIds = orderedTaskIds.filter((id) => validTasks.some((t) => t.id === id));
@@ -3580,7 +3575,12 @@ export class Core {
 		// same milestone semantics as a single-task reorder: the field is only touched when the caller
 		// names a lane, and the board's no-milestone lane clears it.
 		const hasTargetMilestone = params.targetMilestone !== undefined;
-		const normalizedTargetMilestone = normalizeTargetMilestone(params.targetMilestone);
+		const normalizedTargetMilestone = await this.resolveMilestone(
+			params.targetMilestone,
+			tasksToMove.every((task) => task.milestone === params.targetMilestone)
+				? (params.targetMilestone ?? undefined)
+				: undefined,
+		);
 
 		const movedIds = new Set(tasksToMove.map((task) => task.id));
 		const applyMove = (task: Task): Task => ({

@@ -196,7 +196,7 @@ export function generateTaskCreateSchema(config: BacklogConfig): JsonSchema {
 				type: "string",
 				minLength: 1,
 				maxLength: 100,
-				description: "Optional milestone label (trimmed).",
+				description: "Existing milestone ID or unique title.",
 			},
 			labels: {
 				type: "array",
@@ -324,7 +324,7 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 				type: "string",
 				minLength: 1,
 				maxLength: 100,
-				description: "Set milestone label (string) or clear it (null).",
+				description: "Set an existing milestone by ID or unique title, or clear it with null.",
 			},
 			labels: {
 				type: "array",

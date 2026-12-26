@@ -1570,7 +1570,7 @@ export async function renderBoardTui(
 			const { contentArea, close } = popup;
 			openPopup = { taskId: task.id, signature, close };
 
-			contentArea.key(["escape", "q"], () => {
+			contentArea.key(["escape", "q", "C-c"], () => {
 				closeOpenPopup();
 				// A status change while the popup was open moves the task to another column,
 				// so follow it instead of returning to the column it was opened from.

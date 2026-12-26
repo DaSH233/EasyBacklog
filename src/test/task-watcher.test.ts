@@ -1,22 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { EventEmitter } from "node:events";
 import * as nodeFs from "node:fs";
-import { mkdir, rename, unlink } from "node:fs/promises";
+import * as nodeFsPromises from "node:fs/promises";
+import { mkdir, rename, symlink, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { ContentStore } from "../core/content-store.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import type { Task } from "../types/index.ts";
 import { watchTasks } from "../utils/task-watcher.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import {
+	canCreateFileSymlink,
 	createUniqueTestDir,
 	getPlatformTimeout,
 	initializeTestProject,
 	safeCleanup,
 	sleep,
+	waitUntil,
 	withTimeout,
 } from "./test-utils.ts";
+
+const canLinkFiles = await canCreateFileSymlink();
 
 type WatchCallback = (eventType: string, filename: string | Buffer | null) => void;
 
@@ -62,6 +68,15 @@ describe("task watcher reconciliation", () => {
 		watchSpy.mockRestore();
 		await safeCleanup(testDir);
 	});
+
+	// A live session of `core` reads every record once more after its start. That read could show an edit that the
+	// check once a second misses, so the tests of linked files open only the store.
+	async function openStoreWithoutExtraRead(): Promise<ContentStore> {
+		const store = new ContentStore(core.fs, undefined, true);
+		stopWatcher = () => store.dispose();
+		await store.ensureInitialized();
+		return store;
+	}
 
 	it("recovers a partial create after one filesystem event and publishes it once", async () => {
 		const fileName = "task-1 - Partial-create.md";
@@ -315,6 +330,119 @@ describe("task watcher reconciliation", () => {
 		watcherCallback("rename", ".unrelated-atomic-write");
 		await sleep(400);
 		expect(removed).toEqual([]);
+	});
+
+	it("reads every record once more after the last watcher of a session has started", async () => {
+		await $`git init`.cwd(testDir).quiet();
+		const files = {
+			"task-7": join(core.fs.tasksDir, "task-7 - Edited.md"),
+			"doc-7": join(core.fs.docsDir, "edited.md"),
+		};
+		const write = (title: string) => {
+			for (const [id, path] of Object.entries(files))
+				nodeFs.writeFileSync(path, `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\n---\n`);
+		};
+		write("Before");
+		// The watchers here never report anything. Edit the files as the document watcher binds.
+		const startWatcher = watchSpy.getMockImplementation();
+		watchSpy.mockImplementation((path: string, ...args: unknown[]) => {
+			if (basename(path) === "docs") write("After");
+			return startWatcher?.(path, ...args);
+		});
+
+		const store = await openStoreWithoutExtraRead();
+		const taskReads = spyOn(core.fs, "listTasks");
+		const contentReads = spyOn(core.fs, "listDocuments");
+		const titles = () => [store.getTasks(), store.getDocuments()].map(([record]) => record?.title);
+		expect(titles()).toEqual(["Before", "Before"]);
+		await waitUntil(
+			() => titles().every((title) => title === "After"),
+			"show the edits without an event",
+			getPlatformTimeout(4000),
+		);
+
+		// An idle session does not keep reading. This is longer than the pause between two checks.
+		await sleep(1200);
+		expect(taskReads).toHaveBeenCalledTimes(1);
+		expect(contentReads).toHaveBeenCalledTimes(1);
+	});
+
+	// Creating file symlinks on Windows needs extra privileges.
+	it.skipIf(!canLinkFiles)("shows edits to linked files and stays quiet while idle", async () => {
+		const outside = join(testDir, "outside");
+		const folders = { "task-7": core.fs.tasksDir, "doc-7": core.fs.docsDir };
+		const write = async (title: string) => {
+			for (const id of Object.keys(folders))
+				await Bun.write(join(outside, `${id}.md`), `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\n---\n`);
+		};
+		await write("Before");
+		for (const [id, folder] of Object.entries(folders))
+			await symlink(join(outside, `${id}.md`), join(folder, `${id}.md`));
+		await symlink(core.fs.docsDir, join(core.fs.docsDir, "loop"));
+		await symlink("missing.md", join(core.fs.docsDir, "broken.md"));
+		const log = join(outside, "app.log");
+		await Bun.write(log, "Start");
+		await symlink(log, join(core.fs.tasksDir, "app.log"));
+		const plainTask = join(core.fs.tasksDir, "task-8.md");
+		await Bun.write(plainTask, serializeTask(sampleTask("task-8", "Plain")));
+
+		const store = await openStoreWithoutExtraRead();
+		const titles = () => [store.getTasks(), store.getDocuments()].map(([record]) => record?.title);
+		expect(titles()).toEqual(["Before", "Before"]);
+		await write("After");
+		await waitUntil(
+			() => titles().every((title) => title === "After"),
+			"show the edits to linked files",
+			getPlatformTimeout(4000),
+		);
+
+		// While idle, the check looks only at folders and links, and reads no record.
+		const reads = (["listTasks", "listDocuments"] as const).map((name) => spyOn(core.fs, name));
+		const stat = spyOn(nodeFsPromises, "stat");
+		const checks = (path: string) => stat.mock.calls.filter(([checked]) => checked === path).length;
+		try {
+			await Bun.write(log, "A growing log is no record");
+			const linkedDocument = join(core.fs.docsDir, "doc-7.md");
+			await waitUntil(() => checks(linkedDocument) > 1, "check the linked document twice", getPlatformTimeout(4000));
+			for (const read of reads) expect(read).not.toHaveBeenCalled();
+			expect(checks(plainTask)).toBe(0);
+		} finally {
+			stat.mockRestore();
+		}
+	});
+
+	it("shows the first document of an empty linked folder", async () => {
+		const outside = join(testDir, "guides");
+		await mkdir(outside);
+		// Junctions link directories on Windows without extra privileges; elsewhere they are symlinks.
+		await symlink(outside, join(core.fs.docsDir, "guides"), "junction");
+		const store = await openStoreWithoutExtraRead();
+		await Bun.write(join(outside, "doc-7.md"), "---\nid: doc-7\ntitle: First\n---\n");
+		await waitUntil(
+			() => store.getDocuments()[0]?.title === "First",
+			"show the first document in the linked folder",
+			getPlatformTimeout(4000),
+		);
+	});
+
+	it("shows edits in a document folder that is moved out and linked back while open", async () => {
+		const inside = join(core.fs.docsDir, "guides");
+		const outside = join(testDir, "guides");
+		const write = (folder: string, title: string) =>
+			Bun.write(join(folder, "doc-7.md"), `---\nid: doc-7\ntitle: ${title}\n---\n`);
+		await write(inside, "Before");
+		const store = await openStoreWithoutExtraRead();
+		// The check runs once a second. Let it see the folder before and after the move.
+		await sleep(1100);
+		await rename(inside, outside);
+		await symlink(outside, inside, "junction");
+		await sleep(1100);
+		await write(outside, "After");
+		await waitUntil(
+			() => store.getDocuments()[0]?.title === "After",
+			"show the edit in the linked folder",
+			getPlatformTimeout(4000),
+		);
 	});
 
 	it("reconciles an atomic CLI edit through a real filesystem watcher", async () => {

@@ -25,6 +25,7 @@ import { getProjectValues, resolveProjectValue } from "../../utils/project-confi
 import { getTaskTypeValues, resolveTaskTypeValue } from "../../utils/task-type-config";
 
 import { buildTaskIdIndex, resolveTaskReference } from "../utils/task-id-links";
+import { collectAvailableLabels } from "../../utils/label-filter.ts";
 import { findDirectSubtasks, findParentTask, summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { createUrlPath } from "../utils/urlHelpers";
@@ -43,6 +44,7 @@ interface Props {
   availableTasks?: Task[]; // Shared task corpus for dependency selection
   onNavigateToTask?: (task: Task) => void; // Opens another task, preserving close/back context
   isDraftMode?: boolean; // Whether creating a draft
+  availableLabels?: string[];
   availableMilestones?: string[];
   availablePriorities?: string[];
   availableTypes?: string[];
@@ -191,6 +193,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   onSubmit,
   onArchive,
   onDependencyCleanup,
+  availableLabels,
   availableStatuses = EMPTY_STATUSES,
   decisions = [],
   availableTasks = EMPTY_TASKS,
@@ -454,6 +457,11 @@ export const TaskDetailsModal: React.FC<Props> = ({
     const index = buildTaskIdIndex(local);
     return local.filter((candidate) => resolveTaskReference(index, candidate.id) === candidate);
   }, [availableTasks]);
+
+  const labelSuggestions = useMemo(
+    () => collectAvailableLabels(availableTasks, availableLabels),
+    [availableTasks, availableLabels],
+  );
 
   // Hierarchy is derived from the shared corpus rather than the task payload: the single-task
   // API does not carry parent/subtask fields, while the list the modal already receives does.
@@ -2010,6 +2018,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
           <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3">
             <SectionHeader title={t("Labels")} />
             <ChipInput
+              suggestions={labelSuggestions}
               name="labels"
               label=""
               value={labels}

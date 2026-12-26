@@ -97,7 +97,9 @@ describe("CLI milestone management", () => {
 
 		await $`bun ${cliPath} milestone add "Release A"`.cwd(TEST_DIR).quiet();
 		await $`bun ${cliPath} task create "Task A" --milestone "Release A" --plain`.cwd(TEST_DIR).quiet();
-		await core.editTask("task-1", { milestone: "Release A" }, false);
+		const legacy = await core.filesystem.loadTask("task-1");
+		if (!legacy) throw new Error("Missing legacy fixture");
+		await core.filesystem.saveTask({ ...legacy, milestone: "Release A" });
 
 		const rename = await $`bun ${cliPath} milestone rename "Release A" "Release Prime"`.cwd(TEST_DIR).quiet();
 
@@ -117,7 +119,9 @@ describe("CLI milestone management", () => {
 
 		await $`bun ${cliPath} milestone add "Legacy Release"`.cwd(TEST_DIR).quiet();
 		await $`bun ${cliPath} task create "Legacy task" --milestone "Legacy Release" --plain`.cwd(TEST_DIR).quiet();
-		await core.editTask("task-1", { milestone: "Legacy Release" }, false);
+		const legacy = await core.filesystem.loadTask("task-1");
+		if (!legacy) throw new Error("Missing legacy fixture");
+		await core.filesystem.saveTask({ ...legacy, milestone: "Legacy Release" });
 
 		const rename = await $`bun ${cliPath} milestone rename "Legacy Release" "Renamed Release" --no-update-tasks`
 			.cwd(TEST_DIR)

@@ -75,6 +75,7 @@ export function createPopupChrome(options: PopupChromeOptions): {
 	const width = fitToScreen(options.width ?? "50%", screenWidth);
 	const height = fitToScreen(options.height ?? "70%", screenHeight);
 	const popup = box({
+		autoFocus: false,
 		parent: options.screen,
 		top: "center",
 		left: "center",
@@ -88,6 +89,8 @@ export function createPopupChrome(options: PopupChromeOptions): {
 		label: ` ${options.title} `,
 	});
 
+	// A border or field click must not steal the keyboard from the active field.
+	popup.on("element click", () => false);
 	const popupWidth = resolveDimension(width, screenWidth);
 	const popupHeight = resolveDimension(height, screenHeight);
 	const popupTop = resolvePosition("center", screenHeight, popupHeight);

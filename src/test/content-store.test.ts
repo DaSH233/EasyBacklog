@@ -554,6 +554,33 @@ describe("ContentStore", () => {
 		expect(store.resolveTaskForRead("TASK-1").status).toBe("ambiguous");
 	});
 
+	it("publishes only real changes while a local and branch task share an ID", async () => {
+		store.dispose();
+		const path = join(filesystem.tasksDir, "task-1 - Local.md");
+		const local = { ...sampleTask, id: "TASK-1", createdDate: "2025-09-19T10:00:15Z" };
+		await Bun.write(path, serializeTask(local));
+		store = new ContentStore(filesystem, branchSnapshotLoader("backlog/tasks/task-1 - Remote.md"));
+		await store.ensureInitialized();
+
+		const changes: string[] = [];
+		store.subscribe((event) => {
+			if (event.type === "tasks") changes.push(store.resolveTaskForRead(local.id).status);
+		});
+		await store.refreshLocalTaskCorpus();
+		expect(store.resolveTaskForMutation(local.id).status).toBe("ambiguous");
+		expect(changes).toEqual([]);
+
+		await Bun.write(path, serializeTask({ ...local, title: "Edited locally" }));
+		await store.refreshLocalTaskCorpus();
+		expect(changes).toEqual(["ambiguous"]);
+		await store.refreshTasks();
+
+		await unlink(path);
+		await store.refreshLocalTaskCorpus();
+		await store.refreshLocalTaskCorpus();
+		expect(changes).toEqual(["ambiguous", "found"]);
+	});
+
 	it("refreshes completed identity state when the completed corpus changes", async () => {
 		store.dispose();
 		const core = new Core(TEST_DIR, { enableWatchers: true });
@@ -2658,7 +2685,7 @@ describe("ContentStore", () => {
 		};
 		expect(watcherState.rootWatchersInitialized).toBe(true);
 		expect(watcherState.boundBacklogDir && resolve(watcherState.boundBacklogDir)).toBe(resolve(rootA.backlogDir));
-		expect(watcherState.rootWatchers).toHaveLength(2);
+		expect(watcherState.rootWatchers).toHaveLength(3);
 	});
 
 	it("keeps watcher binding best-effort and retries after initialization", async () => {
@@ -2966,7 +2993,7 @@ describe("ContentStore", () => {
 			expect(restartedWatcherState.boundBacklogDir && resolve(restartedWatcherState.boundBacklogDir)).toBe(
 				resolve(fixtureA.backlogDir),
 			);
-			expect(restartedWatcherState.rootWatchers).toHaveLength(2);
+			expect(restartedWatcherState.rootWatchers).toHaveLength(3);
 		} finally {
 			for (const gate of gates) gate.release();
 			unsubscribe();

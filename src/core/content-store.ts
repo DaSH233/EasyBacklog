@@ -1,5 +1,5 @@
 import { type FSWatcher, watch } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { FileSystem } from "../file-system/operations.ts";
@@ -262,21 +262,18 @@ export class ContentStore {
 					await this.refreshTasksFromDisk(undefined, epoch);
 					return;
 				}
-				const previousFingerprint = this.taskIdentityIndex?.getFingerprint();
+				// The display cache keeps one row per ID. Compare all claimants before collapsing them.
+				const nextIndex = this.taskIdentityIndex?.withWorkingCopyCorpus(mergedActiveTasks, mergedArchivedTasks);
+				const next = nextIndex?.getTasks(false) ?? mergedActiveTasks;
+				const changed =
+					this.hasTaskListChanged(this.taskIdentityIndex?.getTasks(false) ?? this.activeTasks, next) ||
+					this.hasTaskListChanged(this.archivedTasks, mergedArchivedTasks) ||
+					this.taskIdentityIndex?.getFingerprint() !== nextIndex?.getFingerprint();
 				this.activeTasks = mergedActiveTasks;
 				this.archivedTasks = mergedArchivedTasks;
-				if (this.taskIdentityIndex) {
-					this.taskIdentityIndex = this.taskIdentityIndex.withWorkingCopyCorpus(mergedActiveTasks, mergedArchivedTasks);
-					const tasks = this.taskIdentityIndex.getTasks(false);
-					const changed = this.hasTaskCollectionChanged(tasks);
-					const identityChanged = previousFingerprint !== this.taskIdentityIndex.getFingerprint();
-					this.replaceVisibleTasks(tasks);
-					if (changed || identityChanged) this.publishTaskChange();
-				} else {
-					const changed = this.hasTaskCollectionChanged(mergedActiveTasks);
-					this.replaceVisibleTasks(mergedActiveTasks);
-					if (changed) this.publishTaskChange();
-				}
+				this.taskIdentityIndex = nextIndex;
+				this.replaceVisibleTasks(next);
+				if (changed) this.publishTaskChange();
 			});
 			this.localTaskRefreshPromise = refresh;
 			const clearRefreshPromise = () => {
@@ -772,6 +769,7 @@ export class ContentStore {
 				for (const watcher of created) watcher.stop();
 				return;
 			}
+			created.push(this.checkLinkedRecords(epoch));
 			this.rootWatchers.push(...created);
 			this.rootWatchersInitialized = true;
 		} catch (error) {
@@ -782,6 +780,77 @@ export class ContentStore {
 			}
 			throw error;
 		}
+	}
+
+	/** Directory watchers miss edits during binding and changes behind symlinks.
+	 * Inspect directory entries only when their membership changes. Never follow a loop. */
+	private checkLinkedRecords(epoch: number): WatchHandle {
+		let folders = new Map<string, { stamp: string; entries: Awaited<ReturnType<typeof readEntries>> }>();
+		const readEntries = (path: string) => readdir(path, { withFileTypes: true });
+		const scan = async (roots: string[], recursive: boolean, currentFolders: typeof folders) => {
+			const visited = new Set<string>();
+			const versions: string[] = [];
+			const walk = async (path: string, linked: boolean) => {
+				const target = await realpath(path).catch(() => null);
+				if (!target || visited.has(target)) return;
+				visited.add(target);
+				const info = await stat(path, { bigint: true }).catch(() => null);
+				if (!info?.isDirectory()) return;
+				const stamp = `${target}:${info.ino}:${info.mtimeNs}`;
+				let folder = folders.get(path);
+				if (folder?.stamp !== stamp) {
+					const entries = await readEntries(path).catch(() => null);
+					if (!entries) return;
+					folder = { stamp, entries };
+				}
+				currentFolders.set(path, folder);
+				if (linked) versions.push(stamp);
+				for (const entry of folder.entries) {
+					if (entry.name.startsWith(".")) continue;
+					const child = join(path, entry.name);
+					const link = entry.isSymbolicLink();
+					if (recursive && (entry.isDirectory() || link)) await walk(child, linked || link);
+					if ((linked || link) && /\.md$/i.test(entry.name)) {
+						const current = await stat(child, { bigint: true }).catch(() => null);
+						if (current?.isFile()) versions.push(`${child}:${current.ino}:${current.mtimeNs}:${current.size}`);
+					}
+				}
+			};
+			for (const root of roots) await walk(root, false);
+			return versions.sort().join("\n");
+		};
+		let tasks: string | undefined;
+		let documents: string | undefined;
+		let stopped = false;
+		let timer: ReturnType<typeof setTimeout>;
+		const check = async () => {
+			try {
+				if (!this.initialized) return;
+				const currentFolders: typeof folders = new Map();
+				const [nextTasks, nextDocuments] = await Promise.all([
+					scan([this.filesystem.tasksDir, ...(await this.filesystem.getArchivedTaskDirs())], false, currentFolders),
+					scan([this.filesystem.docsDir], true, currentFolders),
+				]);
+				if (stopped || !this.isRootWatcherCurrent(epoch)) return;
+				if (tasks !== nextTasks) await this.refreshLocalTaskCorpus();
+				if (documents !== nextDocuments)
+					await this.enqueueRoot(epoch, () => this.refreshDocumentsFromDisk(undefined, epoch));
+				folders = currentFolders;
+				tasks = nextTasks;
+				documents = nextDocuments;
+			} catch (error) {
+				if (process.env.DEBUG) console.warn("Could not check linked records", error);
+			} finally {
+				if (!stopped && this.isRootWatcherCurrent(epoch)) timer = this.startDeferredTimer(() => void check(), 1000);
+			}
+		};
+		timer = this.startDeferredTimer(() => void check(), 100);
+		return {
+			stop: () => {
+				stopped = true;
+				clearTimeout(timer);
+			},
+		};
 	}
 
 	private stopRootWatchers(): void {
@@ -1519,7 +1588,10 @@ export class ContentStore {
 				this.contentItemPublicationRoots.tasks,
 				targetRoot,
 			);
-			const visibleChanged = this.hasTaskCollectionChanged(merged);
+			const visibleChanged = this.hasTaskListChanged(
+				this.taskIdentityIndex?.getTasks(false) ?? this.cachedTasks,
+				reconciledCorpus.identityIndex?.getTasks(false) ?? merged,
+			);
 			const identityChanged =
 				this.taskIdentityIndex?.getFingerprint() !== reconciledCorpus.identityIndex?.getFingerprint();
 			const corpusChanged =
@@ -1667,10 +1739,6 @@ export class ContentStore {
 		}
 
 		return [...merged.values()];
-	}
-
-	private hasTaskCollectionChanged(nextTasks: Task[]): boolean {
-		return this.hasTaskListChanged(this.cachedTasks, nextTasks);
 	}
 
 	private hasTaskListChanged(currentTasks: Task[], nextTasks: Task[]): boolean {
