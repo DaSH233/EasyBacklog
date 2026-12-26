@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@Codex'
 created_date: '2026-10-29T09:09:00Z'
-updated_date: '2026-12-26T15:43:00Z'
+updated_date: '2026-12-26T17:33:00Z'
 labels: []
 dependencies: []
 references:
@@ -17,6 +17,10 @@ references:
     https://github.com/DaSH233/EasyBacklog/commit/905e40f6ba78f3052d40f87cd17ca7a438af689b
   - >-
     https://github.com/DaSH233/EasyBacklog/commit/7fe8a4d5b40aec66576d52b91aece969aac88043
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/f1ca47b56de1d4ecf2126d1c9f4da4f54c82e804
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/223cdf3ad34331d37cfd9b5c627d51fefa8759f5
 modified_files:
   - src/core/backlog.ts
   - src/server/index.ts
@@ -28,6 +32,8 @@ modified_files:
   - src/test/server-demote-endpoint.test.ts
   - src/test/vacated-task-references.test.ts
   - README.md
+  - src/file-system/operations.ts
+  - src/test/record-lifecycle-guards.test.ts
 ordinal: 405000
 ---
 
