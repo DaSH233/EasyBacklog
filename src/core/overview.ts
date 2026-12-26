@@ -43,9 +43,8 @@ export function computeProjectOverview(corpus: TaskCorpusSnapshot, documents: Do
 		else {
 			const readiness = getTaskReadiness(task, graph);
 			if (readiness.isBlocked) blocked.push(summary(task));
-			if (status === statuses[0]) {
-				if (readiness.isReady) upNext.push(summary(task));
-			} else inProgress.push(summary(task));
+			if (readiness.isReady) upNext.push(summary(task));
+			if (status !== statuses[0]) inProgress.push(summary(task));
 		}
 		const open = newestOpenQuestion(task);
 		if (open)

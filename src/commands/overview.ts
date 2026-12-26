@@ -3,6 +3,7 @@ import { loadProjectOverview } from "../core/overview.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { createLoadingScreen } from "../ui/loading.ts";
 import { renderOverviewTui } from "../ui/overview-tui.ts";
+import { formatBranchTaskIdWarning } from "../utils/duplicate-detection.ts";
 
 function formatTime(ms: number): string {
 	if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -48,6 +49,8 @@ export async function runOverviewCommand(core: Core): Promise<void> {
 
 export async function printProjectOverview(core: Core): Promise<void> {
 	const data = await loadProjectOverview(core);
+	const warning = formatBranchTaskIdWarning(core.getContestedTaskIds());
+	if (warning) console.error(warning);
 	console.log(`Project overview${data.branch ? ` · ${data.branch}` : ""}`);
 	console.log(data.statuses.map(({ status, count }) => `${status} (${count})`).join(" · "));
 	const section = (name: string, rows: { id: string; title: string }[]) => {

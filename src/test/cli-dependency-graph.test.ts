@@ -234,7 +234,7 @@ describe("CLI dependency graph", () => {
 		}
 	});
 
-	it("leaves compact list, search, and edit payloads unchanged", async () => {
+	it("includes direct dependencies in compact rows and keeps the full graph in detail views", async () => {
 		await addTask("task-1", "Foundation");
 		await addTask("task-2", "Selected", ["task-1"]);
 
@@ -242,17 +242,19 @@ describe("CLI dependency graph", () => {
 		expect(list.dependencyGraph).toBeUndefined();
 		for (const summary of list.tasks) {
 			expect(Object.keys(summary)).not.toContain("dependencyGraph");
-			expect(Object.keys(summary)).not.toContain("dependencies");
+			expect(summary.dependencies).toEqual(summary.title === "Selected" ? ["task-1"] : []);
+			expect(summary.isBlocked).toBe(summary.title === "Selected");
 		}
 
 		const search = JSON.parse((await runCli(["search", "Selected", "--json"])).stdout.toString());
 		expect(search.dependencyGraph).toBeUndefined();
 		for (const entry of search.results) {
 			expect(Object.keys(entry.data)).not.toContain("dependencyGraph");
-			expect(Object.keys(entry.data)).not.toContain("dependencies");
+			expect(entry.data.dependencies).toEqual(["task-1"]);
+			expect(entry.data.isBlocked).toBe(true);
 		}
 
-		// Only the compact machine-readable payloads must stay unchanged; the plain confirmation is
+		// The plain confirmation is
 		// deliberately the same detail layout as task view.
 		const edited = await runCli(["task", "edit", "2", "--plain", "-l", "graph"]);
 		expect(edited.exitCode).toBe(0);

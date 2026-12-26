@@ -2997,7 +2997,12 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 		},
 		{ name: "search", type: "String", description: "Search task title, description, notes, comments, and metadata" },
 		{ name: "needs-feedback", type: "Boolean", description: "Only tasks with unanswered questions" },
-		{ name: "ready", type: "Boolean", description: "Only show unblocked tasks with all dependencies completed" },
+		{
+			name: "ready",
+			type: "Boolean",
+			description:
+				"Only show tasks in the first configured status with an unambiguous ID and all dependencies completed",
+		},
 		{ name: "limit", type: "Positive integer", description: "Maximum tasks to display after sorting" },
 		{
 			name: "sort",
@@ -3060,7 +3065,10 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 	)
 	.option("--search <query>", "search task title, description, notes, comments, and metadata")
 	.option("--needs-feedback", "only tasks with unanswered questions")
-	.option("--ready", "only show unblocked tasks with all dependencies completed")
+	.option(
+		"--ready",
+		"only show tasks in the first configured status with an unambiguous ID and all dependencies completed",
+	)
 	.option("--limit <number>", "limit tasks displayed after sorting")
 	.option("--sort <field>", `sort tasks by field (${TASK_SORT_FIELD_LIST}); default: ordinal, then priority, then ID`);
 addListWindowOptions(taskListCommand)

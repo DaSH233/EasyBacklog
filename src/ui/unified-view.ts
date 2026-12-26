@@ -6,7 +6,7 @@ import type { Core } from "../core/backlog.ts";
 import { findLocalDuplicateTaskIds } from "../core/duplicate-task-repair.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
 import { watchConfig } from "../utils/config-watcher.ts";
-import { formatDuplicateTaskIdSummary } from "../utils/duplicate-detection.ts";
+import { formatBranchTaskIdWarning, formatDuplicateTaskIdSummary } from "../utils/duplicate-detection.ts";
 import { collectAvailableLabels } from "../utils/label-filter.ts";
 import { hasAnyPrefix } from "../utils/prefix-config.ts";
 import { type TaskWatcherCallbacks, watchTasks } from "../utils/task-watcher.ts";
@@ -236,7 +236,9 @@ export async function loadTasksForUnifiedView(
 
 export async function getDuplicateTaskStartupWarning(core: Core): Promise<string | undefined> {
 	const groups = await findLocalDuplicateTaskIds(core);
-	return groups.length > 0 ? formatDuplicateTaskIdSummary(groups) : undefined;
+	return groups.length > 0
+		? formatDuplicateTaskIdSummary(groups)
+		: formatBranchTaskIdWarning(core.getContestedTaskIds());
 }
 
 type ViewResult = "switch" | "exit";

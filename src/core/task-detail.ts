@@ -75,7 +75,7 @@ export async function loadTaskCorpus(
  * verdict a list renders. The blockers behind the verdict belong to the detail read, so a list of
  * any size stays the size it already was.
  */
-export type TaskListItem = Task & { isReady: boolean };
+export type TaskListItem = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
 
 /**
  * A task as a detail read returns it: the stored record plus the relationships derived from the
@@ -112,7 +112,10 @@ export function toTaskDetail(task: Task, corpus: TaskCorpus): TaskDetail {
  */
 export function withReadiness(tasks: readonly Task[], corpus: TaskCorpus): TaskListItem[] {
 	const graph = createReadinessGraph(corpus);
-	return tasks.map((task) => ({ ...task, isReady: getTaskReadiness(task, graph).isReady }));
+	return tasks.map((task) => {
+		const { isReady, isBlocked } = getTaskReadiness(task, graph);
+		return { ...task, isReady, isBlocked };
+	});
 }
 
 /** Load the corpus and attach the derived relationships, for a surface that reads per detail view. */

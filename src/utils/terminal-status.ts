@@ -14,6 +14,12 @@ export function createStatusResolver(statuses: readonly string[]): (status: stri
 	return (status) => names.get(normalizeStatusForComparison(status)) ?? status;
 }
 
+/** The first configured column holds work that has not started yet. */
+export function isInitialStatus(status: string, statuses: readonly string[]): boolean {
+	const first = statuses[0];
+	return !!first?.trim() && normalizeStatusForComparison(status) === normalizeStatusForComparison(first);
+}
+
 export function isTerminalStatus(status: string | null | undefined, statuses: readonly string[]): boolean {
 	const terminalStatus = getTerminalStatus(statuses);
 	return (

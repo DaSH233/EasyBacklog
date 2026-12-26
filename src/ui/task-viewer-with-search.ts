@@ -379,7 +379,7 @@ export async function viewTaskEnhanced(
 		if (readinessSnapshot) {
 			tasks = mergeDependencyCorpusTasks(readinessSnapshot, allTasks);
 		}
-		return { tasks, archivedTasks: readinessArchivedTasks, statuses };
+		return { tasks, archivedTasks: readinessArchivedTasks, statuses, ambiguousIds: core.getContestedTaskIds() };
 	};
 
 	// State for filtering - normalize filters to match configured values

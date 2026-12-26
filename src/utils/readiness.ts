@@ -1,9 +1,9 @@
 import type { Task } from "../types/index.ts";
 import { createTaskRecordIndex } from "./task-record-index.ts";
-import { isTerminalStatus } from "./terminal-status.ts";
+import { isInitialStatus, isTerminalStatus } from "./terminal-status.ts";
 
 export interface TaskReadiness {
-	/** Work can start now: the task is unfinished and every dependency is resolved and completed. */
+	/** Work can start now: the task has a unique identity in the initial status and every dependency is resolved and completed. */
 	isReady: boolean;
 	/** Work cannot start: at least one dependency is unfinished or unresolved. */
 	isBlocked: boolean;
@@ -25,6 +25,7 @@ type DependencyResolution =
  * Built once per evaluation so filtering a large list stays linear.
  */
 export interface ReadinessGraph {
+	isAmbiguous(taskId: string): boolean;
 	resolveDependency(dependencyId: string): DependencyResolution;
 	/** True when this task's own record lives in the archive. */
 	isArchivedRecord(taskId: string): boolean;
@@ -50,6 +51,9 @@ export function createReadinessGraph(options: {
 
 	return {
 		statuses: index.statuses,
+		isAmbiguous(taskId) {
+			return index.lookup(taskId) === "ambiguous";
+		},
 		isArchivedRecord(taskId) {
 			const record = index.lookup(taskId);
 			return record !== undefined && record !== "ambiguous" && record.archived;
@@ -80,15 +84,11 @@ export function getTaskReadiness(task: Task, graph: ReadinessGraph): TaskReadine
 	};
 
 	// A task that is finished or off the board is neither ready to start nor blocked.
-	if (graph.isArchivedRecord(task.id) || isTerminalStatus(task.status, graph.statuses)) {
+	if (task.source === "archived" || graph.isArchivedRecord(task.id) || isTerminalStatus(task.status, graph.statuses)) {
 		return notActionable;
 	}
 
 	const dependencies = task.dependencies ?? [];
-	if (dependencies.length === 0) {
-		return { isReady: true, isBlocked: false, blockingDependencies: [], missingDependencies: [] };
-	}
-
 	const blockingDependencies: string[] = [];
 	const missingDependencies: string[] = [];
 	for (const dependencyId of dependencies) {
@@ -101,7 +101,12 @@ export function getTaskReadiness(task: Task, graph: ReadinessGraph): TaskReadine
 	}
 
 	const isBlocked = blockingDependencies.length > 0 || missingDependencies.length > 0;
-	return { isReady: !isBlocked, isBlocked, blockingDependencies, missingDependencies };
+	return {
+		isReady: !isBlocked && isInitialStatus(task.status, graph.statuses) && !graph.isAmbiguous(task.id),
+		isBlocked,
+		blockingDependencies,
+		missingDependencies,
+	};
 }
 
 /**

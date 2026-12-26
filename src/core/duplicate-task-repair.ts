@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Task } from "../types/index.ts";
 import { type DuplicateGroup, detectDuplicateTaskIds } from "../utils/duplicate-detection.ts";
 import { escapeRegex, generateNextId, generateNextSubtaskId, idForFilename } from "../utils/prefix-config.ts";
-import { canonicalTaskId, isNumericTaskId } from "../utils/task-id.ts";
+import { canonicalTaskId, isNumericTaskId, taskIdsEqual } from "../utils/task-id.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import type { Core } from "./backlog.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
@@ -242,9 +242,14 @@ async function allocateRepairId(
 	zeroPaddedIds?: number,
 ): Promise<string> {
 	const occupiedIds = [...existingIds, ...plannedIds];
-	const nextId = parentId
-		? generateNextSubtaskId(occupiedIds, canonicalTaskId(parentId), taskPrefix, zeroPaddedIds)
-		: generateNextId(occupiedIds, taskPrefix, zeroPaddedIds);
+	let nextId: string;
+	if (parentId) {
+		// Take the parent ID from the parent's own file, as task creation does: the new ID copies its zero padding.
+		const storedParentId = existingIds.find((id) => taskIdsEqual(parentId, id)) ?? parentId;
+		nextId = generateNextSubtaskId(occupiedIds, storedParentId, taskPrefix, zeroPaddedIds);
+	} else {
+		nextId = generateNextId(occupiedIds, taskPrefix, zeroPaddedIds);
+	}
 	if (occupiedIds.some((occupiedId) => canonicalTaskId(occupiedId) === canonicalTaskId(nextId))) {
 		throw new Error(`Could not allocate an unused repair ID after ${nextId}.`);
 	}

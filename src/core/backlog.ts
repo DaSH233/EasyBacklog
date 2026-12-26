@@ -763,6 +763,11 @@ export class Core {
 		return Math.max(...ordinals) + DEFAULT_ORDINAL_STEP;
 	}
 
+	/** A working-copy read should never start a cross-branch scan just to retrieve a warning. */
+	getContestedTaskIds(): Set<string> | undefined {
+		return this.contentStore?.getContestedTaskIds();
+	}
+
 	async getContentStore(progressCallback?: (message: string) => void): Promise<ContentStore> {
 		while (true) {
 			const generation = this.projectGeneration;

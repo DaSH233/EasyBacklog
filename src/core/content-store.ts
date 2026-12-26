@@ -329,6 +329,10 @@ export class ContentStore {
 		return tasks.slice();
 	}
 
+	getContestedTaskIds(): Set<string> | undefined {
+		return this.taskIdentityIndex?.getContestedIds();
+	}
+
 	getTaskCorpusSnapshot(): TaskCorpusSnapshot {
 		if (!this.initialized) throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		return {

@@ -585,7 +585,9 @@ describe("open task detail across refreshes", () => {
 			for (const socket of sockets) socket.onmessage?.({ data: "tasks-updated" });
 			await Promise.resolve();
 		});
-		await waitForText(container, "Ready to start");
+		await waitFor("draft dependency to clear",()=> !container.textContent?.includes("Blocked by TASK-1"));
+		expect(container.textContent).toContain("Draft with dependency");
+		expect(container.textContent).not.toContain("Ready to start");
 		expect(container.textContent).not.toContain("Blocked by TASK-1");
 	});
 });

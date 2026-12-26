@@ -2191,7 +2191,9 @@ export class BacklogServer {
 	private async handleGetDuplicateTasks(): Promise<Response> {
 		try {
 			await this.ensureServicesReady();
-			return Response.json(await this.core.previewDuplicateTaskIdRepair());
+			const plan = await this.core.previewDuplicateTaskIdRepair();
+			const ids = this.core.getContestedTaskIds();
+			return Response.json(ids?.size ? { ...plan, contestedIds: [...ids] } : plan);
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
 		}

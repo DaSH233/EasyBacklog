@@ -25,6 +25,7 @@ type CompactTaskJson = {
 	parentTaskId: string | null;
 	acceptanceCriteriaCompleted: number;
 	acceptanceCriteriaCount: number;
+	dependencies: string[];
 	references: string[];
 	modifiedFiles: string[];
 	ordinal: number | null;
@@ -36,9 +37,10 @@ type CompactTaskJson = {
 type TaskSummaryJson = CompactTaskJson & {
 	/**
 	 * Derived from the whole visible corpus at read time, never stored: work can start now because
-	 * the task is unfinished and every dependency it names resolved to a completed task.
+	 * the task has a unique ID, is in the initial status and has only completed dependencies.
 	 */
 	isReady: boolean;
+	isBlocked: boolean;
 	needsFeedback: boolean;
 	openQuestionCount: number;
 };
@@ -65,7 +67,6 @@ type DependencyGraphJson = {
 type TaskDetailsJson = TaskSummaryJson & {
 	path: string | null;
 	description: string | null;
-	dependencies: string[];
 	/**
 	 * Derived from the whole visible corpus at read time. `dependencies` above it stays the task's
 	 * own list of direct dependency IDs, unchanged.
@@ -137,6 +138,7 @@ function toCompactTaskJson(task: Task): CompactTaskJson {
 		parentTaskId: nullable(task.parentTaskId),
 		acceptanceCriteriaCompleted: acceptanceCriteria.filter((criterion) => criterion.checked).length,
 		acceptanceCriteriaCount: acceptanceCriteria.length,
+		dependencies: task.dependencies ?? [],
 		references: task.references ?? [],
 		modifiedFiles: task.modifiedFiles ?? [],
 		ordinal: task.ordinal ?? null,
@@ -151,6 +153,7 @@ function toTaskSummaryJson(task: TaskListItem): TaskSummaryJson {
 	return {
 		...toCompactTaskJson(task),
 		isReady: task.isReady,
+		isBlocked: task.isBlocked,
 		needsFeedback: unanswered > 0,
 		openQuestionCount: unanswered,
 	};
@@ -179,10 +182,9 @@ function toTaskEntryJson(entry: { body: string; createdDate: string; author?: st
 
 function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJson {
 	return {
-		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady }),
+		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady, isBlocked: task.readiness.isBlocked }),
 		path: toProjectRelativePath(projectRoot, task.filePath),
 		description: nullableDescription(task.description),
-		dependencies: task.dependencies ?? [],
 		dependencyGraph: toDependencyGraphJson(task.dependencyGraph),
 		readiness: task.readiness,
 		documentation: task.documentation ?? [],

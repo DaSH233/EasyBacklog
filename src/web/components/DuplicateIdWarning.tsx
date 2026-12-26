@@ -4,7 +4,7 @@ import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
 import { DuplicateIdRepairModal } from "./DuplicateIdRepairModal";
 
 interface DuplicateIdWarningProps {
-	plan: DuplicateRepairPlan | null;
+	plan: (DuplicateRepairPlan & { contestedIds?: string[] }) | null;
 	onRepaired: () => Promise<void>;
 }
 
@@ -13,7 +13,15 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 	const [dismissed, setDismissed] = useState(false);
 	const [isRepairOpen, setIsRepairOpen] = useState(false);
 
-	if (!plan || !Array.isArray(plan.groups) || plan.groups.length === 0 || dismissed) return null;
+	if (!plan || !Array.isArray(plan.groups) || dismissed) return null;
+	if (!plan.groups.length) {
+		if (!plan.contestedIds?.length) return null;
+		return (
+			<section role="status" className="bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+				{t("Conflicting task IDs across branches. Run backlog doctor to inspect the files.")} {plan.contestedIds.join(", ")}
+			</section>
+		);
+	}
 
 	const duplicateTaskCount = plan.groups.reduce((count, group) => count + group.tasks.length, 0);
 

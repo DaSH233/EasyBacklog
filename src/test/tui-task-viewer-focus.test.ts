@@ -76,6 +76,7 @@ async function withTaskViewer(
 	try {
 		// Stands in for the editor session: the editor closes at once and reports no change.
 		const core = {
+			getContestedTaskIds: () => undefined,
 			filesystem: {
 				listMilestones: async () => [],
 				listArchivedMilestones: async () => [],

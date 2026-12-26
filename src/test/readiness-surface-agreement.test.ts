@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { loadProjectOverview } from "../core/overview.ts";
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../core/task-detail.ts";
 import { searchJson } from "../formatters/json-output.ts";
 import { McpServer } from "../mcp/server.ts";
@@ -31,8 +32,8 @@ describe("readiness agreement across surfaces", () => {
 	const expectedReadiness: Record<string, boolean> = {
 		// Its only dependency was completed and moved into backlog/completed.
 		"TASK-2": true,
-		// Unfinished with no dependencies at all.
-		"TASK-3": true,
+		// Already started, with no dependencies at all.
+		"TASK-3": false,
 		// Waits on unfinished TASK-3.
 		"TASK-4": false,
 		// Names a dependency nothing claims.
@@ -227,6 +228,11 @@ describe("readiness agreement across surfaces", () => {
 			missingDependencies: ["task-7"],
 		};
 
+		// Reopen the CLI snapshot after the out-of-band copy, without waiting for a watcher.
+		core.disposeContentStore();
+		const overview = await loadProjectOverview(core);
+		expect(overview.blocked.map((row) => row.id)).toContain("TASK-8");
+
 		const viewResult = await runCli(["task", "view", "8", "--json"]);
 		expect(viewResult.exitCode).toBe(0);
 		const viewed = JSON.parse(viewResult.stdout.toString()).task;
@@ -272,16 +278,17 @@ describe("search JSON readiness for a contested identity", () => {
 			statuses: ["To Do", "In Progress", "Done"],
 		});
 		// The two claimants genuinely differ: one waits on unfinished work, the other on nothing.
-		expect(rows.map((row) => row.isReady)).toEqual([false, true]);
+		expect(rows.map((row) => row.isReady)).toEqual([false, false]);
+		expect(rows.map((row) => row.isBlocked)).toEqual([true, false]);
 
 		const payload = searchJson(
 			rows.map((task) => ({ type: "task" as const, score: null, task })),
 			"/project",
 			"docs",
 		);
-		expect(payload.results.map((result) => (result.type === "task" ? result.data.isReady : null))).toEqual([
-			false,
+		expect(payload.results.map((result) => (result.type === "task" ? result.data.isBlocked : null))).toEqual([
 			true,
+			false,
 		]);
 	});
 });
