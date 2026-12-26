@@ -1,5 +1,5 @@
 import type { TaskDetail } from "../core/task-detail.ts";
-import type { Task } from "../types/index.ts";
+import type { ChecklistItemNumbers, Task, WorkflowHistoryEntry } from "../types/index.ts";
 import type { ChecklistItem } from "../ui/checklist.ts";
 import { transformCodePathsPlain } from "../ui/code-path.ts";
 import { formatStatusWithIcon } from "../ui/status-icon.ts";
@@ -246,5 +246,29 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 		lines.push("");
 	}
 
+	lines.push("## Workflow History", ...formatWorkflowHistory(task), "");
 	return lines.join("\n");
+}
+
+function formatItemNumbers(label: string, numbers: ChecklistItemNumbers): string {
+	const lists: string[] = [];
+	if (numbers.ac) lists.push(`AC ${numbers.ac.map((number) => `#${number}`).join(", ")}`);
+	if (numbers.dod) lists.push(`DoD ${numbers.dod.map((number) => `#${number}`).join(", ")}`);
+	return `${label}: ${lists.join(", ")}`;
+}
+
+export function formatWorkflowHistory(task: Task): string[] {
+	if (task.workflowHistoryError) return [task.workflowHistoryError];
+	if (!task.workflowHistory?.length) return ["No recorded changes. Earlier history is unknown."];
+	return task.workflowHistory.map(formatWorkflowHistoryLine);
+}
+
+function formatWorkflowHistoryLine(entry: WorkflowHistoryEntry): string {
+	const changes: string[] = [];
+	if (entry.status !== undefined) {
+		changes.push(`Status: ${entry.from === undefined ? entry.status : `${entry.from} -> ${entry.status}`}`);
+	}
+	if (entry.checked) changes.push(formatItemNumbers("Checked", entry.checked));
+	if (entry.unchecked) changes.push(formatItemNumbers("Unchecked", entry.unchecked));
+	return `- ${entry.at}: ${changes.join(" | ")}`;
 }

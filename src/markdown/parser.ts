@@ -1,8 +1,16 @@
-import type { Document, Milestone, ParsedMarkdown, Task } from "../types/index.ts";
+import type {
+	ChecklistItemNumbers,
+	Document,
+	Milestone,
+	ParsedMarkdown,
+	Task,
+	WorkflowHistoryEntry,
+} from "../types/index.ts";
 import { documentDecisionStatus, parseDecisionSource } from "../utils/document-decision.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getRecordRevision } from "../utils/record-revision.ts";
+import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
 import { taskWithDetails } from "./task-body.ts";
 import { readTaskQuestions } from "./task-questions.ts";
@@ -68,6 +76,57 @@ function isStructuredDependency(value: unknown): boolean {
 	return Array.isArray(value) || Object.prototype.toString.call(value) === "[object Object]";
 }
 
+/** Fail closed on unknown data without hiding the task from ID allocation or read-only views. */
+function readWorkflowHistory(value: unknown, id: string): Pick<Task, "workflowHistory" | "workflowHistoryError"> {
+	if (value === undefined) return {};
+	const invalid = {
+		workflowHistoryError: `Invalid workflow_history in ${id}. Check its entries before editing this record.`,
+	};
+	if (!Array.isArray(value)) return invalid;
+	const history: WorkflowHistoryEntry[] = [];
+	for (const raw of value) {
+		if (
+			!raw ||
+			typeof raw !== "object" ||
+			Array.isArray(raw) ||
+			Object.keys(raw).some((key) => !["at", "from", "status", "checked", "unchecked"].includes(key))
+		)
+			return invalid;
+		const at = raw.at instanceof Date ? raw.at : parseStoredUtcDate(String(raw.at ?? ""));
+		if (!at || Number.isNaN(at.getTime())) return invalid;
+		const entry: WorkflowHistoryEntry = { at: at.toISOString().replace(/\.000Z$/, "Z") };
+		if (raw.from !== undefined) {
+			if (typeof raw.from !== "string" || typeof raw.status !== "string") return invalid;
+			entry.from = raw.from;
+		}
+		if (raw.status !== undefined) {
+			if (typeof raw.status !== "string") return invalid;
+			entry.status = raw.status;
+		}
+		for (const field of ["checked", "unchecked"] as const) {
+			const numbers = raw[field];
+			if (numbers === undefined) continue;
+			if (!numbers || typeof numbers !== "object" || Array.isArray(numbers) || !Object.keys(numbers).length)
+				return invalid;
+			const parsed: ChecklistItemNumbers = {};
+			for (const [key, items] of Object.entries(numbers)) {
+				if (
+					(key !== "ac" && key !== "dod") ||
+					!Array.isArray(items) ||
+					!items.length ||
+					!items.every((n) => Number.isSafeInteger(n) && n > 0)
+				)
+					return invalid;
+				parsed[key] = items;
+			}
+			entry[field] = parsed;
+		}
+		if (entry.status === undefined && !entry.checked && !entry.unchecked) return invalid;
+		history.push(entry);
+	}
+	return { workflowHistory: history };
+}
+
 export function parseTask(content: string, options: { deferBody?: boolean } = {}): Task {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	const id = String(frontmatter.id || "");
@@ -83,6 +142,7 @@ export function parseTask(content: string, options: { deferBody?: boolean } = {}
 
 	const questions = readTaskQuestions(rawContent);
 	const summary: Task = {
+		...readWorkflowHistory(frontmatter.workflow_history, id),
 		...(questions.length > 0 && { questions }),
 		bodyDeferred: true,
 		revision: getRecordRevision(content),

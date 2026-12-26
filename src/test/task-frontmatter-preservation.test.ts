@@ -222,6 +222,28 @@ describe("task and draft unknown frontmatter", () => {
 		}
 	});
 
+	it("records status once on terminal editor close without rewriting the Markdown body", async () => {
+		const core = new Core(root);
+		const file = await writeRecord();
+		const selected = { ...parseTask(await Bun.file(file).text()), filePath: file };
+		const editor = spyOn(core, "openEditor").mockImplementation(async (path) => {
+			await Bun.write(
+				path,
+				`${(await Bun.file(path).text()).replace("status: To Do", "status: In Progress")}\nEditor line  \n`,
+			);
+			return true;
+		});
+		try {
+			const result = await core.editTaskInTui(selected.id, {} as Parameters<Core["editTaskInTui"]>[1], selected);
+			expect(result.task?.workflowHistory).toMatchObject([{ from: "To Do", status: "In Progress" }]);
+			const saved = await expectMetadata(file);
+			expect(saved.endsWith("Editor line  \n")).toBe(true);
+		} finally {
+			editor.mockRestore();
+			core.disposeContentStore();
+		}
+	});
+
 	it("keeps metadata when the TUI closes an edited task or draft", async () => {
 		const core = new Core(root);
 		const editor = spyOn(core, "openEditor").mockImplementation(async (path) => {

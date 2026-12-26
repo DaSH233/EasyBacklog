@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Task } from "../types/index.ts";
 import { TaskDetailsModal } from "../web/components/TaskDetailsModal";
+import { LanguageProvider } from "../web/contexts/LanguageContext";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
 import { apiClient } from "../web/lib/api.ts";
 
@@ -61,15 +62,19 @@ const mountModal = async (
 	modalTask: Task = task,
 	isOpen = true,
 	props: { availableStatuses?: string[]; onArchive?: () => void } = {},
+	language = "en",
 ): Promise<HTMLElement> => {
 	setupDom();
+	localStorage.setItem("backlog-language", language);
 	const container = document.getElementById("root");
 	expect(container).toBeTruthy();
 	activeRoot = createRoot(container as HTMLElement);
 	await act(async () => {
 		activeRoot?.render(
 			<ThemeProvider>
-				<TaskDetailsModal task={modalTask} isOpen={isOpen} onClose={() => {}} {...props} />
+				<LanguageProvider>
+					<TaskDetailsModal task={modalTask} isOpen={isOpen} onClose={() => {}} {...props} />
+				</LanguageProvider>
 			</ThemeProvider>,
 		);
 		await Promise.resolve();
@@ -123,6 +128,35 @@ afterEach(() => {
 });
 
 describe("Web task popup keyboard shortcuts", () => {
+	it("opens ordered status and checklist history on demand", async () => {
+		const container = await mountModal({
+			...task,
+			workflowHistory: [
+				{ at: "2026-01-01T09:00:00Z", status: "Done" },
+				{ at: "2026-01-01T09:00:01Z", from: "Done", status: "Review", unchecked: { ac: [2], dod: [1] } },
+			],
+		});
+		const summary = Array.from(container.querySelectorAll("summary")).find(s => s.textContent?.includes("Workflow history"));
+		expect(summary?.textContent).toContain("(2)");
+		expect(container.textContent).not.toContain("Done → Review");
+		await click(summary!);
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+		expect(container.textContent).toContain("Done → Review");
+		expect(container.textContent).toContain("Unchecked · AC #2 · DoD #1");
+	});
+
+	it("renders the same event numbers in Chinese without inferring checklist text", async () => {
+		const container = await mountModal({
+			...task,
+			workflowHistory: [{ at: "2026-01-01T09:00:00Z", checked: { ac: [2], dod: [1] } }],
+		}, true, {}, "zh-CN");
+		const summary = Array.from(container.querySelectorAll("summary")).find(s => s.textContent?.includes("任务变更历史"));
+		expect(summary).toBeTruthy();
+		await click(summary!);
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+		expect(container.textContent).toContain("已勾选 · 验收项 #2 · 完成条件 #1");
+	});
+
 	it("does not fetch dependency tasks while the modal is closed", async () => {
 		const originalFetchTasks = apiClient.fetchTasks.bind(apiClient);
 		let fetchCount = 0;

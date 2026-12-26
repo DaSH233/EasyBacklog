@@ -1918,6 +1918,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
               )}
             </div>
           )}
+          {task && mode === "preview" && <WorkflowHistory key={task.id} task={task} dateFormat={dateFormat} />}
         </div>
 
         {/* Sidebar */}
@@ -2180,3 +2181,37 @@ const StatusSelect: React.FC<{ current: string; onChange: (v: string) => void; d
 };
 
 export default TaskDetailsModal;
+
+function WorkflowHistory({ task, dateFormat }: { task: Task; dateFormat?: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const events = task.workflowHistory ?? [];
+  return (
+    <details onToggle={event => setOpen(event.currentTarget.open)} className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+      <summary className="cursor-pointer font-medium text-gray-900 dark:text-gray-100">
+        {t("Workflow history")}{events.length ? ` (${events.length})` : ""}
+      </summary>
+      {open && (task.workflowHistoryError
+        ? <p role="alert" className="pt-3 text-sm text-red-600">{t("Invalid workflow_history. Check the task file before editing.")}</p>
+        : events.length === 0
+          ? <p className="pt-3 text-sm">{t("No recorded changes")}</p>
+          : <ol className="mt-3 max-h-80 overflow-y-auto divide-y divide-gray-100 text-sm dark:divide-gray-700">
+              {events.map((entry, index) => (
+                <li key={`${entry.at}-${index}`} className="grid gap-1 py-2 break-words">
+                  <StoredDate value={entry.at} dateFormat={dateFormat} className="text-xs text-gray-500 dark:text-gray-400" />
+                  {entry.status && <span>{entry.from && `${entry.from} → `}{entry.status}</span>}
+                  {(["checked", "unchecked"] as const).map(change => {
+                    const items = entry[change];
+                    if (!items) return null;
+                    const names = [
+                      items.ac && t("AC {items}", { items: items.ac.map(n => `#${n}`).join(", ") }),
+                      items.dod && t("DoD {items}", { items: items.dod.map(n => `#${n}`).join(", ") }),
+                    ];
+                    return <span key={change}>{t(change === "checked" ? "Checked" : "Unchecked")} · {names.filter(Boolean).join(" · ")}</span>;
+                  })}
+                </li>
+              ))}
+            </ol>)}
+    </details>
+  );
+}

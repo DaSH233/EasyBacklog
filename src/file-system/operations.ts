@@ -11,6 +11,7 @@ import {
 	DEFAULT_STATUSES,
 	FALLBACK_STATUS,
 } from "../constants/index.ts";
+import { recordWorkflowChange } from "../core/workflow-history.ts";
 import { GitOperations } from "../git/operations.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import { parseDocument, parseMilestone, parseTask, TaskDependenciesParseError } from "../markdown/parser.ts";
@@ -908,9 +909,14 @@ export class FileSystem {
 			id: persistedTaskId,
 			parentTaskId: persistedParentTaskId,
 		};
+		const previous = existingTask ?? (sourceContent ? parseTask(sourceContent) : undefined);
+		if (previous) {
+			recordWorkflowChange(previous, normalizedTask, loadedFromPath ? "edit" : "promote");
+		}
 		const content = serializeTask(normalizedTask, originalContent);
 
 		await this.writeRecordFile(filepath, content, loadedFromPath);
+		task.workflowHistory = normalizedTask.workflowHistory;
 		task.revision = getRecordRevision(content);
 		return filepath;
 	}
@@ -1334,9 +1340,13 @@ export class FileSystem {
 		const originalFile = loadedFromPath ? Bun.file(loadedFromPath) : undefined;
 		const originalContent = sourceContent ?? ((await originalFile?.exists()) ? await originalFile?.text() : undefined);
 		// Normalize the draft ID to uppercase before serialization
-		const content = serializeTask({ ...task, id: draftId }, originalContent);
+		const normalizedTask = { ...task, id: draftId };
+		if (originalContent)
+			recordWorkflowChange(parseTask(originalContent), normalizedTask, loadedFromPath ? "draft" : "demote");
+		const content = serializeTask(normalizedTask, originalContent);
 
 		await this.writeRecordFile(filepath, content, loadedFromPath);
+		task.workflowHistory = normalizedTask.workflowHistory;
 		task.revision = getRecordRevision(content);
 		return filepath;
 	}

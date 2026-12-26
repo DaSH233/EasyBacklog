@@ -77,7 +77,7 @@ export function registerTaskTools(server: McpServer, config: BacklogConfig): voi
 	const viewTaskTool: McpToolHandler = createSimpleValidatedTool(
 		{
 			name: "task_view",
-			description: "View a EasyBacklog task details",
+			description: "View task details, including recorded status and checklist history",
 			inputSchema: taskViewSchema,
 			annotations: { title: "View Task", readOnlyHint: true, destructiveHint: false },
 		},

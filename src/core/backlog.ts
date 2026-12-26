@@ -15,7 +15,7 @@ import {
 	newTaskLockError,
 } from "../file-system/operations.ts";
 import { type GitBranchTip, type GitIndexEntry, GitOperations } from "../git/operations.ts";
-import { FrontmatterReferenceError } from "../markdown/frontmatter.ts";
+import { FrontmatterReferenceError, stringifyFrontmatter } from "../markdown/frontmatter.ts";
 import { parseTask } from "../markdown/parser.ts";
 import { assertSectionInputHasNoMarkerLines, assertValidChecklistMarks } from "../markdown/structured-sections.ts";
 import type { TaskRemovalPreview } from "../types/index.ts";
@@ -137,6 +137,7 @@ import {
 	getBranchHistoryCutoff,
 	getTaskLoadingMessage,
 } from "./task-loader.ts";
+import { recordWorkflowChange } from "./workflow-history.ts";
 
 interface BlessedScreen {
 	program: {
@@ -2103,6 +2104,7 @@ export class Core {
 		}
 
 		normalizeAssignee(task);
+		recordWorkflowChange(undefined, task, "create");
 		return await this.fs.saveTask(task);
 	}
 
@@ -5124,6 +5126,27 @@ export class Core {
 
 		const now = formatUtcTimestamp();
 
+		const stampEditorChanges = () => {
+			const stamped = upsertTaskUpdatedDate(afterContent, now);
+			let previous: Task;
+			let next: Task;
+			try {
+				previous = parseTask(beforeContent);
+				next = parseTask(afterContent);
+			} catch {
+				return stamped;
+			}
+			if (previous.workflowHistoryError || next.workflowHistoryError || !taskIdsEqual(previous.id, next.id))
+				return stamped;
+			const editedHistory = next.workflowHistory;
+			recordWorkflowChange(previous, next, taskFilePath ? "edit" : "draft");
+			if (JSON.stringify(editedHistory) === JSON.stringify(next.workflowHistory)) return stamped;
+			// Only replace the managed history. The editor owns all other YAML and the exact body.
+			const header = stringifyFrontmatter("", { workflow_history: next.workflowHistory }, stamped).trimEnd();
+			const lineEnding = stamped.includes("\r\n") ? "\r\n" : "\n";
+			return stamped.replace(/^---\r?\n[\s\S]*?\r?\n---(?=\r?\n|$)/, () => header.replace(/\r?\n/g, lineEnding));
+		};
+
 		if (!taskFilePath) {
 			// Draft close: hold the draft lock around the write+validate window so a concurrent
 			// edit cannot interleave with the save. The lock is never held across the interactive
@@ -5136,7 +5159,7 @@ export class Core {
 					if (currentOnDisk !== afterContent) {
 						throw newTaskLockError(canonicalId);
 					}
-					await Bun.write(filePath, upsertTaskUpdatedDate(afterContent, now));
+					await Bun.write(filePath, stampEditorChanges());
 					const validated = await this.fs.draftReferenceFromPath(filePath);
 					return { changed: true, task: validated.task };
 				});
@@ -5151,9 +5174,11 @@ export class Core {
 			}
 		}
 
-		await Bun.write(filePath, upsertTaskUpdatedDate(afterContent, now));
-
-		const outcome = await reloadTaskAfterEdit(taskFilePath);
+		const outcome = await this.fs.withTaskLock(editableTask, async () => {
+			if ((await Bun.file(filePath).text()) !== afterContent) throw newTaskLockError(editableTask.id);
+			await Bun.write(filePath, stampEditorChanges());
+			return reloadTaskAfterEdit(taskFilePath);
+		});
 		if ("failure" in outcome) {
 			return { changed: false, task: editableTask, reason: outcome.failure };
 		}

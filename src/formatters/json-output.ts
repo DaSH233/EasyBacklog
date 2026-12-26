@@ -1,7 +1,14 @@
 import { isAbsolute, join, relative } from "node:path";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
 import { taskAcceptanceCriteria } from "../markdown/task-body.ts";
-import type { Document, DocumentSearchResult, Task, TaskSearchResult } from "../types/index.ts";
+import type {
+	ChecklistItemNumbers,
+	Document,
+	DocumentSearchResult,
+	Task,
+	TaskSearchResult,
+	WorkflowHistoryEntry,
+} from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import type { ListPage } from "../utils/list-window.ts";
 import type { TaskReadiness } from "../utils/readiness.ts";
@@ -64,7 +71,19 @@ type DependencyGraphJson = {
 	edges: DependencyGraph["edges"];
 };
 
+type ChecklistItemNumbersJson = { ac: number[]; dod: number[] };
+
+type WorkflowHistoryEntryJson = {
+	at: string;
+	from: string | null;
+	status: string | null;
+	checked: ChecklistItemNumbersJson;
+	unchecked: ChecklistItemNumbersJson;
+};
+
 type TaskDetailsJson = TaskSummaryJson & {
+	workflowHistory: WorkflowHistoryEntryJson[];
+	workflowHistoryError?: string;
 	path: string | null;
 	description: string | null;
 	/**
@@ -180,8 +199,24 @@ function toTaskEntryJson(entry: { body: string; createdDate: string; author?: st
 	return { body: entry.body, createdAt: normalizePublicDate(entry.createdDate), author: nullable(entry.author) };
 }
 
+function toItemNumbersJson(numbers: ChecklistItemNumbers | undefined): ChecklistItemNumbersJson {
+	return { ac: numbers?.ac ?? [], dod: numbers?.dod ?? [] };
+}
+
+function toWorkflowHistoryEntryJson(entry: WorkflowHistoryEntry): WorkflowHistoryEntryJson {
+	return {
+		at: entry.at,
+		from: nullable(entry.from),
+		status: nullable(entry.status),
+		checked: toItemNumbersJson(entry.checked),
+		unchecked: toItemNumbersJson(entry.unchecked),
+	};
+}
+
 function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJson {
 	return {
+		workflowHistory: (task.workflowHistory ?? []).map(toWorkflowHistoryEntryJson),
+		...(task.workflowHistoryError ? { workflowHistoryError: task.workflowHistoryError } : {}),
 		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady, isBlocked: task.readiness.isBlocked }),
 		path: toProjectRelativePath(projectRoot, task.filePath),
 		description: nullableDescription(task.description),

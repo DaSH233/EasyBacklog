@@ -22,6 +22,7 @@ import {
 	buildDefinitionOfDoneItems,
 	formatDateForDisplay,
 	formatTaskPlainText,
+	formatWorkflowHistory,
 } from "../formatters/task-plain-text.ts";
 import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
@@ -1933,6 +1934,8 @@ export function generateDetailContent(
 		bodyContent.push("");
 	}
 
+	bodyContent.push(formatHeading("Workflow History", 2));
+	for (const line of formatWorkflowHistory(task)) bodyContent.push(blessed.helpers.escape(line));
 	return { headerContent, bodyContent };
 }
 

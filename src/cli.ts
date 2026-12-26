@@ -4148,7 +4148,8 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
 		{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 	],
-	output: "Interactive task detail view, plain text with --plain, or versioned JSON with --json",
+	output:
+		"Interactive task detail view, plain text with --plain, or versioned JSON with --json. Recorded status and checklist changes appear in task.workflowHistory. Item numbers refer to the list at the time of the change.",
 	examples: ["backlog task view {{TASK_ID:1}} --plain", "backlog task view {{TASK_ID:1}} --json"],
 })
 	.description("display task details")

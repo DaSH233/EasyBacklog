@@ -51,7 +51,36 @@ export interface TaskCommentInput {
 	createdDate?: string;
 }
 
+/** Checklist items by their 1-based number in the list as the command saved it. A later removal renumbers the list. */
+export interface ChecklistItemNumbers {
+	/** Acceptance criteria. */
+	ac?: number[];
+	/** Definition of Done items. */
+	dod?: number[];
+}
+
+/**
+ * One Backlog command that put a task on the board or changed its status or checkboxes. The rules
+ * that write entries live in `src/core/workflow-history.ts`. An entry never names who ran the command.
+ */
+export interface WorkflowHistoryEntry {
+	/** When the command saved the task, UTC to the second. */
+	at: string;
+	/**
+	 * The status before a status change. Absent when the task entered the board (created, or promoted
+	 * from a draft) and on entries that only change checkboxes.
+	 */
+	from?: string;
+	/** The status after the change. Present only when the status changed or the task entered the board. */
+	status?: string;
+	checked?: ChecklistItemNumbers;
+	unchecked?: ChecklistItemNumbers;
+}
+
 export interface Task {
+	/** Ordered events for this file only. Old files have no inferred events. */
+	workflowHistory?: WorkflowHistoryEntry[];
+	workflowHistoryError?: string;
 	id: string;
 	title: string;
 	status: TaskStatus;

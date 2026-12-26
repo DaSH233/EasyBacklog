@@ -50,6 +50,7 @@ function commentItemsEqual(left: Task["comments"], right: Task["comments"]): boo
 }
 
 export function serializeTask(task: Task, originalContent = ""): string {
+	if (task.workflowHistoryError) throw new Error(task.workflowHistoryError);
 	normalizeAssignee(task);
 	// Omitted optional fields are still owned: clearing one must not recover its original entry.
 	const frontmatter = {
@@ -74,6 +75,7 @@ export function serializeTask(task: Task, originalContent = ""): string {
 		project: task.project || undefined,
 		ordinal: task.ordinal,
 		onStatusChange: task.onStatusChange || undefined,
+		workflow_history: task.workflowHistory,
 	};
 
 	let contentBody = task.rawContent ?? "";
