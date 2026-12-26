@@ -2481,6 +2481,12 @@ export class Core {
 		resolveLabelChanges();
 
 		const resolveDependencies = async (): Promise<void> => {
+			if (input.dependencies !== undefined && (input.addDependencies || input.removeDependencies)) {
+				throw new Error("Cannot combine --dep or --depends-on with --add-dep or --remove-dep.");
+			}
+			if (input.addDependencies?.some((id) => input.removeDependencies?.some((other) => taskIdsEqual(id, other)))) {
+				throw new Error("Cannot add and remove the same dependency.");
+			}
 			let currentDependencies = [...(task.dependencies ?? [])];
 
 			if (input.dependencies !== undefined) {
@@ -2501,11 +2507,11 @@ export class Core {
 				if (invalid.length > 0) {
 					throw formatMissingDependenciesError(invalid);
 				}
-				const depSet = new Set(currentDependencies);
+
 				for (const dep of valid) {
-					if (!depSet.has(dep)) {
+					if (!currentDependencies.some((id) => taskIdsEqual(id, dep))) {
 						currentDependencies.push(dep);
-						depSet.add(dep);
+
 						mutated = true;
 					}
 				}
@@ -2600,10 +2606,17 @@ export class Core {
 		resolveDocumentation();
 
 		const resolveModifiedFiles = (): void => {
-			if (input.modifiedFiles === undefined) {
-				return;
+			if (input.modifiedFiles === undefined && !input.addModifiedFiles && !input.removeModifiedFiles) return;
+			if (input.modifiedFiles !== undefined && (input.addModifiedFiles || input.removeModifiedFiles)) {
+				throw new Error("Cannot combine --modified-file with --add-modified-file or --remove-modified-file.");
 			}
-			const sanitizedModifiedFiles = normalizeStringList(input.modifiedFiles) ?? [];
+			const remove = new Set(normalizeStringList(input.removeModifiedFiles));
+			const add = normalizeStringList(input.addModifiedFiles) ?? [];
+			if (add.some((path) => remove.has(path))) throw new Error("Cannot add and remove the same modified file.");
+			const sanitizedModifiedFiles =
+				normalizeStringList(
+					input.modifiedFiles ?? [...(task.modifiedFiles ?? []), ...add].filter((path) => !remove.has(path)),
+				) ?? [];
 			if (!stringArraysEqual(sanitizedModifiedFiles, task.modifiedFiles ?? [])) {
 				task.modifiedFiles = sanitizedModifiedFiles;
 				mutated = true;
@@ -4535,6 +4548,9 @@ export class Core {
 	 * through this method, so they refuse with that one message.
 	 */
 	async updateDocumentFromInput(input: DocumentUpdateInput, autoCommit?: boolean): Promise<Document> {
+		if (input.clearContent === true && input.content !== undefined) {
+			throw new Error("Cannot combine --clear-content (clearContent) with --content (content).");
+		}
 		const update = () =>
 			this.fs.withDocumentLock(input.id, async () => {
 				const existingDoc = await this.getDocument(input.id);
@@ -4564,7 +4580,7 @@ export class Core {
 					type,
 					sourceQuestion: type === "decision" ? existingDoc.sourceQuestion : undefined,
 					...(await this.decisionMetadata(existingDoc.id, type, input, existingDoc)),
-					rawContent: input.content ?? existingDoc.rawContent,
+					rawContent: input.clearContent === true ? "" : (input.content ?? existingDoc.rawContent),
 					updatedDate: formatUtcTimestamp(),
 					tags: tags && tags.length > 0 ? tags : undefined,
 				};

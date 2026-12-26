@@ -102,6 +102,18 @@ describe("MCP document tools", () => {
 		expect(getText((await create("")).content)).toContain("(empty document)");
 	});
 
+	it("preserves a document on omission or conflicting edits, and explicitly clears its body", async () => {
+		await mcpServer.testInterface.callTool({
+			params: { name: "document_create", arguments: { title: "Guide", content: "Keep this" } },
+		});
+		const update = (args: Record<string, unknown>) =>
+			mcpServer.testInterface.callTool({ params: { name: "document_update", arguments: { id: "doc-1", ...args } } });
+		expect((await update({ clearContent: true, content: "overwrite" })).isError).toBe(true);
+		expect(getText((await update({ title: "Renamed" })).content)).toContain("Keep this");
+		expect(getText((await update({ clearContent: true })).content)).toContain("(empty document)");
+		expect(getText((await update({ content: "" })).content)).toContain("clearContent");
+	});
+
 	it("supports a decision template and status-only updates through document tools", async () => {
 		const created = await mcpServer.testInterface.callTool({
 			params: { name: "document_create", arguments: { title: "Storage", type: "decision" } },

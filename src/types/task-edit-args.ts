@@ -12,8 +12,12 @@ export interface TaskEditArgs {
 	removeLabels?: string[];
 	assignee?: string[];
 	ordinal?: number;
+	addDependencies?: string[];
+	removeDependencies?: string[];
 	dependencies?: string[];
 	references?: string[];
+	addModifiedFiles?: string[];
+	removeModifiedFiles?: string[];
 	addReferences?: string[];
 	removeReferences?: string[];
 	documentation?: string[];

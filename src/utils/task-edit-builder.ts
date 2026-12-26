@@ -136,7 +136,14 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.removeDocumentation = removeDocumentation;
 	}
 
-	const modifiedFiles = sanitizeStringArray(args.modifiedFiles);
+	for (const field of ["addDependencies", "removeDependencies", "addModifiedFiles", "removeModifiedFiles"] as const) {
+		if (args[field] !== undefined) {
+			const values = sanitizeStringArray(args[field]);
+			if (!values || values.length !== args[field].length) throw new Error(`${field} requires non-empty values.`);
+			updateInput[field] = values;
+		}
+	}
+	const modifiedFiles = sanitizeClearableStringArray(args.modifiedFiles);
 	if (modifiedFiles) {
 		updateInput.modifiedFiles = modifiedFiles;
 	}

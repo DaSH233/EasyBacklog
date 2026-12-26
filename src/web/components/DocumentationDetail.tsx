@@ -249,6 +249,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             setSaveError(new Error('Document title is required'));
             return;
         }
+        if (currentDocument && originalContent.trim() && !content.trim() && !window.confirm(t("Clear the document body?"))) return;
         const request = session.current;
         setIsSaving(true);
         setSaveError(null);

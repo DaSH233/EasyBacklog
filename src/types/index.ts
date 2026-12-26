@@ -190,6 +190,8 @@ export interface TaskUpdateInput {
 	addDependencies?: string[];
 	removeDependencies?: string[];
 	references?: string[];
+	addModifiedFiles?: string[];
+	removeModifiedFiles?: string[];
 	addReferences?: string[];
 	removeReferences?: string[];
 	documentation?: string[];
@@ -287,6 +289,7 @@ export type DocumentCreateInput = {
 };
 
 export type DocumentUpdateInput = {
+	clearContent?: boolean;
 	expectedRevision?: string;
 	id: string;
 	content?: string;

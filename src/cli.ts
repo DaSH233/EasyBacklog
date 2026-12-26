@@ -633,6 +633,12 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.clearFinalSummary ||
 			options.dependsOn !== undefined ||
 			options.dep !== undefined ||
+			options.addDep ||
+			options.removeDep ||
+			options.addModifiedFile ||
+			options.removeModifiedFile ||
+			options.clearModifiedFiles ||
+			options.clearAssignees ||
 			options.clearDeps ||
 			options.ref !== undefined ||
 			options.addRef !== undefined ||
@@ -665,6 +671,9 @@ const PER_TASK_ONLY_EDIT_FLAGS: ReadonlyArray<{ option: string; flag: string }> 
 	{ option: "comment", flag: "--comment" },
 	{ option: "commentAuthor", flag: "--comment-author" },
 	{ option: "ordinal", flag: "--ordinal" },
+	{ option: "addModifiedFile", flag: "--add-modified-file" },
+	{ option: "removeModifiedFile", flag: "--remove-modified-file" },
+	{ option: "clearModifiedFiles", flag: "--clear-modified-files" },
 	{ option: "modifiedFile", flag: "--modified-file" },
 	{ option: "removeAc", flag: "--remove-ac" },
 	{ option: "checkAc", flag: "--check-ac" },
@@ -3474,6 +3483,35 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	});
 	const definitionOfDoneAdditions = toStringArray(options.dod);
 
+	for (const [name, flag] of [
+		["addDep", "--add-dep"],
+		["removeDep", "--remove-dep"],
+		["addModifiedFile", "--add-modified-file"],
+		["removeModifiedFile", "--remove-modified-file"],
+		["modifiedFile", "--modified-file"],
+	] as const) {
+		if (toStringArray(options[name]).some((v) => !parseDelimitedStringList(v)))
+			throw new Error(`Cannot use an empty value with ${flag}.`);
+	}
+	if (options.clearAssignees && options.assignee !== undefined)
+		throw new Error("Cannot combine --clear-assignees with --assignee.");
+	if (options.clearDeps && (options.addDep || options.removeDep))
+		throw new Error("Cannot combine --clear-deps with --depends-on or --dep, --add-dep or --remove-dep.");
+	if (options.clearModifiedFiles && (options.modifiedFile || options.addModifiedFile || options.removeModifiedFile))
+		throw new Error(
+			"Cannot combine --clear-modified-files with --modified-file, --add-modified-file or --remove-modified-file.",
+		);
+	for (const [name, clear] of [
+		["assignee", "--clear-assignees"],
+		["dependsOn", "--clear-deps"],
+		["dep", "--clear-deps"],
+		["ref", "--clear-refs"],
+		["doc", "--clear-docs"],
+	] as const) {
+		if (toStringArray(options[name]).some((v) => !parseDelimitedStringList(v)))
+			console.warn(`Deprecated empty argument for ${name}. Use ${clear} to clear the list.`);
+	}
+
 	const clearableListError = validateTaskListFlags(options, { supportsClearFlags: true });
 	if (clearableListError) {
 		console.error(clearableListError);
@@ -3560,7 +3598,12 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	}
 	if (assigneeValues) {
 		editArgs.assignee = assigneeValues;
-	}
+	} else if (options.clearAssignees) editArgs.assignee = [];
+	editArgs.addDependencies = parseDelimitedStringList(options.addDep);
+	editArgs.removeDependencies = parseDelimitedStringList(options.removeDep);
+	editArgs.addModifiedFiles = parseDelimitedStringList(options.addModifiedFile);
+	editArgs.removeModifiedFiles = parseDelimitedStringList(options.removeModifiedFile);
+	if (options.clearModifiedFiles) editArgs.modifiedFiles = [];
 	if (dependencyValues) {
 		editArgs.dependencies = dependencyValues;
 	} else if (options.clearDeps) {
@@ -3697,7 +3740,7 @@ function configureEditCommand(cmd: Command) {
 		.option("--desc <text>", "alias for --description")
 		.option(
 			"-a, --assignee <assignees>",
-			'replace all task assignees with one or more @names (comma-separated or repeatable); pass "" to clear them',
+			"replace all task assignees with one or more @names (comma-separated or repeatable), use --clear-assignees to clear",
 			createMultiValueAccumulator(),
 		)
 		.option("-s, --status <status>")
@@ -3793,10 +3836,24 @@ function configureEditCommand(cmd: Command) {
 			createMultiValueAccumulator(),
 		)
 		.option("--clear-final-summary", "remove final summary")
+		.option("--clear-assignees", "remove all task assignees")
+		.option("--add-dep <ids>", "add dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
+		.option("--remove-dep <ids>", "remove dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
+		.option(
+			"--add-modified-file <paths>",
+			"add modified files (comma-separated or repeatable)",
+			createMultiValueAccumulator(),
+		)
+		.option(
+			"--remove-modified-file <paths>",
+			"remove modified files (comma-separated or repeatable)",
+			createMultiValueAccumulator(),
+		)
+		.option("--clear-modified-files", "remove all modified files")
 		.option("--clear-deps", "remove all task dependencies (cannot combine with --depends-on or --dep)")
 		.option(
 			"--depends-on <taskIds>",
-			'set task dependencies (comma-separated or use multiple times); pass "" to clear them',
+			"set task dependencies (comma-separated or use multiple times), use --clear-deps to clear",
 			(value, previous) => {
 				const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
 				return [...soFar, value];
@@ -3808,7 +3865,7 @@ function configureEditCommand(cmd: Command) {
 		})
 		.option(
 			"--ref <reference>",
-			'replace all references (comma-separated or repeatable; cannot combine with --add-ref/--remove-ref); pass "" to clear them',
+			"replace all references (comma-separated or repeatable; cannot combine with --add-ref/--remove-ref), use --clear-refs to clear",
 			createMultiValueAccumulator(),
 		)
 		.option(
@@ -3832,7 +3889,7 @@ function configureEditCommand(cmd: Command) {
 		)
 		.option(
 			"--doc <documentation>",
-			'replace all documentation (comma-separated or repeatable; cannot combine with --add-doc/--remove-doc); pass "" to clear it',
+			"replace all documentation (comma-separated or repeatable; cannot combine with --add-doc/--remove-doc), use --clear-docs to clear",
 			createMultiValueAccumulator(),
 		)
 		.option(
@@ -3848,6 +3905,15 @@ function configureEditCommand(cmd: Command) {
 		.option("--clear-docs", "remove all documentation (cannot combine with --doc/--add-doc/--remove-doc)");
 }
 
+const incrementalEditHelp = [
+	{ name: "add-dep", type: "Task IDs", description: "Add dependencies" },
+	{ name: "remove-dep", type: "Task IDs", description: "Remove dependencies" },
+	{ name: "add-modified-file", type: "Paths", description: "Add project-relative modified files" },
+	{ name: "remove-modified-file", type: "Paths", description: "Remove modified files" },
+	{ name: "clear-modified-files", type: "Boolean", description: "Clear modified files" },
+	{ name: "clear-assignees", type: "Boolean", description: "Clear assignees" },
+];
+
 const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 	required: [
 		{
@@ -3858,6 +3924,7 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		},
 	],
 	optional: [
+		...incrementalEditHelp,
 		{ name: "title", type: "String", description: "Replacement task title" },
 		{ name: "description", type: "Markdown", description: "Replacement description" },
 		{ name: "status", type: statusType, description: "Project task status; case-insensitive" },
@@ -3872,7 +3939,7 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		{
 			name: "assignee",
 			type: "Comma-separated strings",
-			description: 'Replace all assignees; repeat -a or use @name1,@name2; -a "" clears them',
+			description: "Replace all assignees; repeat -a or use @name1,@name2, or --clear-assignees to clear",
 		},
 		{
 			name: "label",
@@ -4353,6 +4420,7 @@ const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
 		{ name: "taskId", type: "Draft ID", description: "Draft to update; prompted when omitted in interactive mode" },
 	],
 	optional: [
+		...incrementalEditHelp,
 		{ name: "title", type: "String", description: "Replacement draft title" },
 		{ name: "description", type: "Markdown", description: "Replacement description" },
 		{ name: "status", type: "String", description: 'Only "Draft" is valid; drafts cannot change status' },
@@ -4367,7 +4435,7 @@ const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
 		{
 			name: "assignee",
 			type: "Comma-separated strings",
-			description: 'Replace all assignees; repeat -a or use @name1,@name2; -a "" clears them',
+			description: "Replace all assignees; repeat -a or use @name1,@name2, or --clear-assignees to clear",
 		},
 		{ name: "label", type: "Comma-separated strings", description: "Replace all labels; repeatable" },
 		{ name: "add-label", type: "Comma-separated strings", description: "Add labels; repeatable" },
@@ -4404,14 +4472,18 @@ const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
 		{ name: "final-summary", type: "Markdown", description: "Completion summary" },
 		{ name: "append-final-summary", type: "Markdown", description: "Append to final summary; repeatable" },
 		{ name: "clear-final-summary", type: "Boolean", description: "Remove final summary" },
-		{ name: "depends-on", type: "Comma-separated strings", description: 'Set dependencies; pass "" to clear' },
+		{ name: "depends-on", type: "Comma-separated strings", description: "Set dependencies, use --clear-deps to clear" },
 		{ name: "dep", type: "Comma-separated strings", description: "Set dependencies (shortcut for --depends-on)" },
 		{ name: "clear-deps", type: "Boolean", description: "Remove all dependencies" },
-		{ name: "ref", type: "Comma-separated strings", description: 'Replace all references; pass "" to clear' },
+		{ name: "ref", type: "Comma-separated strings", description: "Replace all references, use --clear-refs to clear" },
 		{ name: "add-ref", type: "Comma-separated strings", description: "Add references; repeatable" },
 		{ name: "remove-ref", type: "Comma-separated strings", description: "Remove references; repeatable" },
 		{ name: "clear-refs", type: "Boolean", description: "Remove all references" },
-		{ name: "doc", type: "Comma-separated strings", description: 'Replace all documentation; pass "" to clear' },
+		{
+			name: "doc",
+			type: "Comma-separated strings",
+			description: "Replace all documentation, use --clear-docs to clear",
+		},
 		{ name: "add-doc", type: "Comma-separated strings", description: "Add documentation; repeatable" },
 		{ name: "remove-doc", type: "Comma-separated strings", description: "Remove documentation; repeatable" },
 		{ name: "modified-file", type: "Comma-separated strings", description: "Set modified file paths; repeatable" },
@@ -4951,6 +5023,7 @@ addHelpSchema(docCmd.command("update <docId>"), {
 	required: [{ name: "docId", type: "Document ID", description: "Document to update" }],
 	optional: [
 		{ name: "title", type: "String", description: "Replacement title" },
+		{ name: "clear-content", type: "Boolean", description: "Clear the document body. Omit --content." },
 		{ name: "content", type: "Markdown", description: "Replacement document body" },
 		{ name: "path", type: "Docs-relative path", description: "Move document under backlog/docs" },
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
@@ -4972,6 +5045,7 @@ addHelpSchema(docCmd.command("update <docId>"), {
 })
 	.description("update a document")
 	.option("--title <title>", "update document title")
+	.option("--clear-content", "clear the existing document body")
 	.option("--content <content>", "replace document markdown content")
 	.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
 	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
@@ -4981,8 +5055,11 @@ addHelpSchema(docCmd.command("update <docId>"), {
 	.action(async (docId: string, options) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
+		if (options.content === "")
+			console.warn("Deprecated empty --content. Use --clear-content to clear an existing body.");
 		const document = await core.updateDocumentFromInput({
 			id: docId,
+			clearContent: options.clearContent,
 			title: options.title,
 			content: options.content,
 			type: options.type,

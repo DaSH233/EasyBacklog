@@ -92,6 +92,7 @@ export const documentUpdateSchema: JsonSchema = {
 			minLength: 1,
 			maxLength: 200,
 		},
+		clearContent: { type: "boolean", description: "Clear the body. Cannot combine with content." },
 		content: {
 			type: "string",
 		},

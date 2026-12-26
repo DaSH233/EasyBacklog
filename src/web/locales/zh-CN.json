@@ -683,6 +683,7 @@
 	"Explicit reference": "显式引用",
 	"Mention": "正文提及",
 	"Failed to load related tasks": "无法加载关联任务",
+	"Clear the document body?": "确定清空文档正文吗？",
 	"Referenced by": "引用此内容的任务",
 	"Task archive": "任务归档",
 	"Archived tasks keep their IDs and status. Restore them to return them to the board.": "归档任务保留原 ID 和状态，恢复后重新显示在看板中。",

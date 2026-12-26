@@ -351,7 +351,7 @@ describe("CLI Integration", () => {
 				'assign task to one or more @names (comma-separated or repeatable); pass "" to leave it unassigned',
 			);
 			expect(editHelpCompact).toContain(
-				'replace all task assignees with one or more @names (comma-separated or repeatable); pass "" to clear them',
+				"replace all task assignees with one or more @names (comma-separated or repeatable), use --clear-assignees to clear",
 			);
 			expect(createHelpCompact).toContain(
 				"--plan <text> add a plan only for already-started work created directly in an active status (for example, In Progress)",

@@ -348,6 +348,26 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 				},
 				description: "Set reference URLs or file paths (replaces existing)",
 			},
+			addDependencies: {
+				type: "array",
+				items: { type: "string", minLength: 1, maxLength: 50 },
+				description: "Add dependencies. Omit the replacement list.",
+			},
+			removeDependencies: {
+				type: "array",
+				items: { type: "string", minLength: 1, maxLength: 50 },
+				description: "Remove dependencies. Omit the replacement list.",
+			},
+			addModifiedFiles: {
+				type: "array",
+				items: { type: "string", minLength: 1, maxLength: 500 },
+				description: "Add modified file paths. Omit the replacement list.",
+			},
+			removeModifiedFiles: {
+				type: "array",
+				items: { type: "string", minLength: 1, maxLength: 500 },
+				description: "Remove modified file paths. Omit the replacement list.",
+			},
 			addReferences: {
 				type: "array",
 				items: {

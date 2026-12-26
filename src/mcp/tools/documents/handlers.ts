@@ -140,7 +140,14 @@ export class DocumentHandlers {
 			this.core.updateDocumentFromInput(args),
 		);
 		return await formatDocumentCallResult(document, {
-			summaryLines: ["Document updated successfully."],
+			summaryLines: [
+				"Document updated successfully.",
+				...(args.content === ""
+					? [
+							"An empty content string is deprecated for updates. Use clearContent: true and omit content to clear the body.",
+						]
+					: []),
+			],
 		});
 	}
 
