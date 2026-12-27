@@ -262,42 +262,18 @@ easybacklog/
 
 ## Release
 
-EasyBacklog now relies on npm Trusted Publishing with GitHub Actions OIDC. The
-release workflow builds binaries, publishes all npm packages, and records
-provenance automatically. Follow the steps below to keep the setup healthy.
+CI runs on pushes to `main`, pull requests and manual dispatch. Both CI and
+GitHub Release call `.github/workflows/binaries.yml`. Each of the six native
+runners builds a standalone executable and runs the CLI, browser and MCP smoke
+checks. A Linux job assembles the binaries and verifies `SHA256SUMS`.
 
-### Prerequisites
+1. Check the [CI run](https://github.com/DaSH233/EasyBacklog/actions/workflows/ci.yml) for the merged commit. If no automatic run appears, dispatch CI on `main` and check the Actions response.
+2. On [GitHub Release](https://github.com/DaSH233/EasyBacklog/actions/workflows/release.yml), select `main`, enter a new stable `vMAJOR.MINOR.PATCH` and leave `publish` unchecked. Review the `github-release-preview` artifact and Chinese notes. The first release uses the project overview. Subsequent notes use first-parent changes since the last stable tag.
+3. Only when authorized to publish, rerun the workflow with the same tag and `publish` checked. The publishing job requires the exact current tip of `main`, successful CI for that SHA, and a fresh tag. The GitHub Release creates the tag at the tested commit. It includes all six binaries and `SHA256SUMS`.
+4. Verify the published assets and version sync on `main`. If sync fails, check the Release before attempting any recovery. Never move an existing release tag.
 
-- Choose the release version and ensure your git tag follows the
-  `v<major.minor.patch>` pattern. The workflow automatically rewrites
-  `package.json` files to match the tag, so you do **not** need to edit the
-  version field manually.
-- In npm's **Trusted publishers** settings, link the
-  `DaSH233/EasyBacklog` repository and the `Release multi-platform executables`
-  workflow for each package: `easybacklog`,
-  `easybacklog-linux-{x64,arm64}`, `easybacklog-darwin-{x64,arm64}`, and
-  `easybacklog-windows-x64`.
-- Remove the legacy `NODE_AUTH_TOKEN` repository secret. Publishing now uses
-  the GitHub-issued OIDC token, so no long-lived npm tokens should remain.
-- The workflow pins Node.js 26.12.1 and npm 12.2.1 for trusted publishing.
-  Review both pins together when updating release tooling.
-
-### Publishing steps
-
-1. Commit the version bump and create a matching tag. You can either push the
-   tag from your terminal
-   ```bash
-   git tag v<major.minor.patch>
-   git push origin main v<major.minor.patch>
-   ```
-   or create a GitHub Release in the UI (which creates the tag automatically).
-   Both paths trigger the same `Release multi-platform executables` workflow.
-2. Monitor the workflow run:
-   - `Dry run trusted publish` and `Dry run platform publish` confirm that
-     npm accepts the trusted publisher token before any real publish.
-   - Publishing uses trusted publishing (no tokens) so npm automatically records
-     provenance; no additional CLI flags are required.
-3. After the workflow completes, verify provenance on npm by opening each
-   package's **Provenance** tab or by running `npm view <package> --json | jq '.dist.provenance'`.
+The version is embedded at build time. Do not bump the root version manually or
+push a raw tag. npm publishing and its recovery workflow are paused. No npm
+publishing credentials or OIDC permissions are needed.
 
 [← Back to README](README.md)

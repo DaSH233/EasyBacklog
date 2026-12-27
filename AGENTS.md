@@ -111,8 +111,8 @@ are found, the commit will be blocked until fixed.
 ### Releases
 
 1. Merge the reviewed changes after required CI checks pass.
-2. Create and publish a GitHub Release from the merged commit with a new `vMAJOR.MINOR.PATCH` tag.
-3. Monitor the Release workflow until platform packages, the npm launcher, and release assets are published. The workflow prepares the tagged source and bumps `package.json` automatically.
+2. Run the GitHub Release workflow on `main` with a new `vMAJOR.MINOR.PATCH` tag. Leave `publish` unchecked for a preview. Review the six binaries, SHA-256 checksums and Chinese notes.
+3. Only for an authorized release, select `publish` and monitor the workflow through GitHub asset upload and version sync. npm publishing is paused.
 
 Do not manually bump the root `package.json` version or start a release with a raw tag push.
 

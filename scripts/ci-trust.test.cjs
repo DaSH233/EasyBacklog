@@ -8,11 +8,11 @@ const { it } = require("node:test");
 // Reuse the YAML engine already installed and pinned for frontmatter.
 const yaml = createRequire(require.resolve("gray-matter"))("js-yaml");
 
-for (const workflow of ["ci.yml", "release.yml", "architecture.yml"]) {
+for (const workflow of ["ci.yml", "binaries.yml", "release.yml", "architecture.yml"]) {
 	it(`${workflow} prepares strict Git trust before network steps and preserves inherited authentication`, () => {
 		const document = yaml.load(readFileSync(path.join(__dirname, "../.github/workflows", workflow), "utf8"));
 		assert.equal(document.env.NODE_OPTIONS, "--use-openssl-ca");
-		const jobs = Object.values(document.jobs);
+		const jobs = Object.values(document.jobs).filter((job) => !job.uses);
 		const bootstrap = jobs[0].steps[0].run;
 		for (const job of jobs) assert.equal(job.steps[0].run, bootstrap, "every job must bootstrap before network steps");
 		const match = /^node <<'NODE'\n([\s\S]+)\nNODE\n?$/.exec(bootstrap);

@@ -1,6 +1,9 @@
 import { expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "yaml";
+import { checkCI, checksums, releaseNotes, releaseVersion } from "../../.github/scripts/github-release.mjs";
 import { checkPackage, checkPlatforms, checkSource } from "../../.github/scripts/release-guard.mjs";
 
 const sha = "a".repeat(40);
@@ -49,24 +52,69 @@ it("requires all platform packages from the prepared source", async () => {
 	);
 	await expect(checkPlatforms(() => result({ version }), version, sha)).rejects.toThrow();
 });
-it("gates publication on source, metadata and both three-OS installation matrices", () => {
-	const { jobs } = parse(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"), {
-		maxAliasCount: 500,
-	});
-	expect(jobs.build.if).toBe("inputs.resume_launcher_for == ''");
-	for (const key of ["publish-binaries", "github-release"]) expect(jobs[key].needs).toBe("build");
-	const verify = jobs["verify-platform-packages"];
-	expect(verify.needs).toEqual(["verify-source", "publish-binaries"]);
-	expect(verify.if).toContain("needs.verify-source.result == 'success'");
-	expect(verify.if).toContain("needs.publish-binaries.result == 'skipped'");
-	for (const job of [verify, jobs["install-sanity"]]) {
-		expect(job.strategy.matrix.os).toEqual(["ubuntu-latest", "macos-latest", "windows-latest"]);
-		expect(JSON.stringify(job.steps)).toContain("RELEASE_TAG");
+it("only publishes GitHub assets from an explicit main dispatch after six native builds", () => {
+	const load = (name: string) =>
+		parse(readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8"), {
+			maxAliasCount: 500,
+		});
+	const ci = load("ci");
+	const release = load("release");
+	const matrix = load("binaries");
+	expect(ci.on.push.branches).toEqual(["main"]);
+	expect(ci.on).toHaveProperty("workflow_dispatch");
+	expect(Object.keys(release.on)).toEqual(["workflow_dispatch"]);
+	expect(release.on.workflow_dispatch.inputs.publish.default).toBe(false);
+	expect(release.jobs.publish.if).toContain("inputs.publish == true");
+	expect(release.jobs.publish.if).toContain("refs/heads/main");
+	expect(release.jobs.publish.needs).toBe("binaries");
+	expect(release.jobs.binaries.uses).toBe(ci.jobs["build-test"].uses);
+	expect(matrix.jobs.verify.needs).toBe("build");
+	expect(matrix.jobs.build.strategy.matrix.include.map(({ target }: { target: string }) => target)).toEqual([
+		"bun-linux-x64",
+		"bun-linux-arm64",
+		"bun-darwin-x64",
+		"bun-darwin-arm64",
+		"bun-windows-x64",
+		"bun-windows-arm64",
+	]);
+	expect(JSON.stringify(matrix.jobs.build.steps)).toContain("smoke-compiled-build.ts");
+	expect(JSON.stringify([ci, release, matrix])).not.toMatch(/npm publish|id-token|--force-with-lease/);
+	expect(JSON.stringify(release.jobs.publish.steps)).toContain("check-ci");
+});
+it("rejects stale, missing or failed CI and invalid tags", () => {
+	const run = { event: "push", head_branch: "main", head_sha: sha, status: "completed", conclusion: "success" };
+	checkCI({ workflow_runs: [run] }, sha);
+	for (const delta of [
+		{ head_sha: "other" },
+		{ event: "pull_request" },
+		{ head_branch: "topic" },
+		{ status: "queued" },
+		{ conclusion: "failure" },
+	])
+		expect(() => checkCI({ workflow_runs: [{ ...run, ...delta }, run] }, sha)).toThrow();
+	expect(() => checkCI({ workflow_runs: [] }, sha)).toThrow();
+	expect(releaseVersion(tag)).toBe(version);
+	for (const bad of ["1.2.3", "v01.2.3", "v1.2.3-rc", "v1.0.0\nother"]) expect(() => releaseVersion(bad)).toThrow();
+});
+it("requires exactly six nonempty assets and generates Chinese release notes", () => {
+	const dir = mkdtempSync(join(tmpdir(), "release-"));
+	try {
+		for (const os of ["linux", "windows", "darwin"])
+			for (const cpu of ["x64", "arm64"])
+				writeFileSync(join(dir, `backlog-${os}-${cpu}${os === "windows" ? ".exe" : ""}`), "abc");
+		const sums = checksums(dir);
+		expect(sums.trim().split("\n")).toHaveLength(6);
+		expect(sums).toContain(
+			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  backlog-windows-arm64.exe",
+		);
+		writeFileSync(join(dir, "backlog-linux-x64"), "");
+		expect(() => checksums(dir)).toThrow("Empty");
+		rmSync(join(dir, "backlog-linux-x64"));
+		expect(() => checksums(dir)).toThrow("six");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
-	const launcher = jobs["npm-publish"];
-	expect(launcher.needs).toBe("verify-platform-packages");
-	expect(launcher.if).toContain("needs.verify-platform-packages.result == 'success'");
-	expect(launcher.steps.at(-1).if).toBe("steps.launcher.outputs.state == 'missing'");
-	expect(jobs["install-sanity"].needs).toBe("npm-publish");
-	expect(jobs["sync-version"].if).toContain("needs.install-sanity.result == 'success'");
+	expect(releaseNotes(tag, sha, "", [])).toContain("首个正式版本");
+	expect(releaseNotes(tag, sha, "v1.2.2", ["优化检索", "记录提交链接"])).toContain("- 优化检索");
+	expect(releaseNotes(tag, sha, "v1.2.2", ["记录提交链接"])).not.toContain("记录提交链接");
 });

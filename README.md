@@ -166,11 +166,13 @@ backlog task delete TASK-3 --preview --json
 </details>
 
 <details>
-<summary>维护者如何恢复中断的 npm 发布</summary>
+<summary>维护者如何验证构建和预演发布</summary>
 
-仅在六个平台包已发布、启动包发布中断时，从 GitHub Actions 的 `main` 分支手动运行[发布工作流](.github/workflows/release.yml)。将最新正式 Release 的标签填入 `resume_launcher_for`，将对应的完整准备提交 SHA 填入 `prepared_commit`。
+推送到 `main` 或提交拉取请求会触发 [CI](https://github.com/DaSH233/EasyBacklog/actions/workflows/ci.yml)。也可在 Actions 中手动运行。六个构建任务分别在 Windows、macOS 和 Linux 的 x64 与 ARM64 环境中运行编译后的程序。
 
-工作流核对标签、源码版本、六个包的版本和 `gitHead`，并检查三种系统的安装结果。只有 npm 明确返回该版本不存在时才发布启动包。相同来源的已有版本会跳过发布，来源不明或不一致时停止。续发不会重建平台包、改写标签或创建 Release。
+在 [GitHub Release](https://github.com/DaSH233/EasyBacklog/actions/workflows/release.yml) 中选择 `main`，填写 `v1.0.0` 这样的新版本号，保持正式发布选项未勾选。成功后下载运行记录中的 `github-release-preview`，其中包含六个可执行文件、中文更新说明 `RELEASE_NOTES.md` 和校验清单 `SHA256SUMS`。预演不会创建标签或 Release。
+
+解压后在 Linux 运行 `sha256sum -c SHA256SUMS`，在 macOS 运行 `shasum -a 256 -c SHA256SUMS`。Windows 用户可运行 `Get-FileHash .\backlog-windows-x64.exe -Algorithm SHA256`，与清单中同名文件的值比对。正式发布步骤见[开发说明](DEVELOPMENT.md#release)。当前流程仅面向 GitHub，不发布 npm 包。
 
 </details>
 
