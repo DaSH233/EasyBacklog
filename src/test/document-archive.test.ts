@@ -16,6 +16,7 @@ import {
 	createTestDirOutsideRepository,
 	initializeFilesystemTestProject,
 	isWindows,
+	legacyTaskWithDocs,
 	safeCleanup,
 } from "./test-utils.ts";
 
@@ -91,7 +92,7 @@ describe("archived documents in core and storage", () => {
 
 	it("archives through one core function that reports what it did and refuses with typed errors", async () => {
 		const path = await createDocument("API Guidelines", "guides");
-		await core.createTaskFromInput({ title: "Names the file", documentation: [`backlog/docs/${path}`] });
+		await legacyTaskWithDocs(core, { title: "Names the file", documentation: [`backlog/docs/${path}`] });
 
 		expect(await core.archiveDocument("9")).toBeNull();
 		expect(await core.archiveDocument("doc-001")).toEqual({
@@ -177,8 +178,8 @@ describe("archived documents in core and storage", () => {
 
 	it("restores and deletes through one core function each, refusing with typed errors", async () => {
 		const path = await createDocument("API Guidelines", "guides");
-		await core.createTaskFromInput({ title: "Names the old path", documentation: [`backlog/docs/${path}`] });
-		await core.createTaskFromInput({ title: "Names the archive", documentation: [`backlog/archive/docs/${path}`] });
+		await legacyTaskWithDocs(core, { title: "Names the old path", documentation: [`backlog/docs/${path}`] });
+		await legacyTaskWithDocs(core, { title: "Names the archive", documentation: [`backlog/archive/docs/${path}`] });
 
 		for (const operation of ["restore", "delete"] as const) {
 			const run = () => (operation === "restore" ? core.restoreDocument("doc-1") : core.deleteDocument("doc-1"));

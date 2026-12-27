@@ -237,7 +237,7 @@ export function generateTaskCreateSchema(config: BacklogConfig): JsonSchema {
 					type: "string",
 					maxLength: 500,
 				},
-				description: "Documentation URLs or file paths for understanding this task",
+				description: "Document IDs (doc-1), HTTP(S) URLs or project-relative paths for understanding this task",
 			},
 			modifiedFiles: {
 				type: "array",
@@ -402,7 +402,7 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 					type: "string",
 					maxLength: 500,
 				},
-				description: "Set documentation URLs or file paths (replaces existing)",
+				description: "Set document IDs (doc-1), HTTP(S) URLs or project-relative paths (replaces existing)",
 			},
 			addDocumentation: {
 				type: "array",
@@ -410,7 +410,7 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 					type: "string",
 					maxLength: 500,
 				},
-				description: "Add documentation URLs or file paths",
+				description: "Add document IDs (doc-1), HTTP(S) URLs or project-relative paths",
 			},
 			removeDocumentation: {
 				type: "array",
@@ -418,7 +418,7 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 					type: "string",
 					maxLength: 500,
 				},
-				description: "Remove documentation URLs or file paths",
+				description: "Remove document IDs (doc-1), HTTP(S) URLs or project-relative paths",
 			},
 			modifiedFiles: {
 				type: "array",

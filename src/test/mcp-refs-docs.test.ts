@@ -84,6 +84,27 @@ describe("MCP task references and documentation", () => {
 		expect(task?.documentation).toEqual(["https://design-docs.example.com", "docs/spec.md"]);
 	});
 
+	it("combines old decision references with attached document IDs in the canonical field", async () => {
+		const create = await mcpServer.testInterface.callTool({
+			params: {
+				name: "task_create",
+				arguments: { title: "Consumer", documentation: ["#DOC-01"], references: ["doc-1", "src/main.ts"] },
+			},
+		});
+		expect(create.isError).not.toBe(true);
+		expect(await mcpServer.filesystem.loadTask("TASK-1")).toMatchObject({
+			references: ["src/main.ts"],
+			documentation: ["doc-1"],
+		});
+		await mcpServer.testInterface.callTool({
+			params: {
+				name: "task_edit",
+				arguments: { id: "TASK-1", removeDocumentation: ["DOC-001"], addDocumentation: ["doc-2"] },
+			},
+		});
+		expect((await mcpServer.filesystem.loadTask("TASK-1"))?.documentation).toEqual(["doc-2"]);
+	});
+
 	it("routes reference and documentation set, add, and remove edits", async () => {
 		await mcpServer.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Task to edit" } },

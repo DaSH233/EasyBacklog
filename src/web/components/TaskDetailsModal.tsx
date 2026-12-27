@@ -1,7 +1,6 @@
 import { removalLines } from "../lib/removal-preview";
-import { documentIdsEqual } from "../../utils/document-id";
-import { decisionReferenceKey } from "../../utils/document-decision";
-import { decisionStatusLabels } from "./DecisionStatusBadge";
+import TaskDocuments from "./TaskDocuments";
+import { attachmentEntries, attachmentValue, documentResolver } from "../../utils/task-documents";
 import TaskQuestions from "./TaskQuestions";
 import NewerVersionNotice from "./NewerVersionNotice";
 import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
@@ -41,7 +40,7 @@ interface Props {
   onArchive?: () => Promise<void> | void; // For archiving tasks
   onDependencyCleanup?: (taskId: string, cleanedTaskIds: string[], newId?: string) => void; // Reports records that lost a reference
   availableStatuses?: string[]; // Available statuses for new tasks
-  decisions?: BacklogDocument[];
+  documents?: BacklogDocument[];
   availableTasks?: Task[]; // Shared task corpus for dependency selection
   onNavigateToTask?: (task: Task) => void; // Opens another task, preserving close/back context
   isDraftMode?: boolean; // Whether creating a draft
@@ -88,6 +87,7 @@ type TaskDetailsFormState = {
   project: string;
   dependencies: string[];
   references: string[];
+  documentation: string[];
   modifiedFiles: string[];
   milestone: string;
   dueDate: string;
@@ -145,6 +145,7 @@ const buildTaskDetailsFormState = ({
   project: task?.project || "",
   dependencies: task?.dependencies || [],
   references: task?.references || [],
+  documentation: task?.documentation || [],
   modifiedFiles: task?.modifiedFiles || [],
   milestone: task?.milestone || "",
   dueDate: task?.dueDate || "",
@@ -196,7 +197,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   onDependencyCleanup,
   availableLabels,
   availableStatuses = EMPTY_STATUSES,
-  decisions = [],
+  documents = [],
   availableTasks = EMPTY_TASKS,
   onNavigateToTask,
   availableMilestones: _availableMilestones,
@@ -419,6 +420,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   const typeUpdateInFlightRef = useRef(false);
   const typeUpdateRequestRef = useRef(0);
   const [dependencies, setDependencies] = useState<string[]>(task?.dependencies || []);
+  const [documentation, setDocumentation] = useState<string[]>(task?.documentation || []);
   const [references, setReferences] = useState<string[]>(task?.references || []);
   const [fileOpenError, setFileOpenError] = useState<string | null>(null);
   useEffect(() => { setFileOpenError(null); }, [task?.id, isOpen]);
@@ -500,6 +502,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     setTaskType(next.taskType);
     setProject(next.project);
     setDependencies(next.dependencies);
+    setDocumentation(next.documentation);
     setReferences(next.references);
     setModifiedFiles(next.modifiedFiles);
     setMilestone(next.milestone);
@@ -690,6 +693,9 @@ export const TaskDetailsModal: React.FC<Props> = ({
       setDependencies((current) =>
         preserveDirtyRefreshValue(current, previousFormState.dependencies, nextFormState.dependencies, areJsonEqual),
       );
+      setDocumentation((current) =>
+        preserveDirtyRefreshValue(current, previousFormState.documentation, nextFormState.documentation, areJsonEqual),
+      );
       setReferences((current) =>
         preserveDirtyRefreshValue(current, previousFormState.references, nextFormState.references, areJsonEqual),
       );
@@ -745,6 +751,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       !areJsonEqual(assignee, createModeAssignee) ||
       labels.length > 0 ||
       dependencies.length > 0 ||
+      documentation.length > 0 ||
       references.length > 0 ||
       modifiedFiles.length > 0);
   const hasUnsavedEdits = questionDirty ||
@@ -974,6 +981,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       // re-send a value the form never showed -- clearing a stale project when none are
       // configured, or failing the whole save when the stored value is no longer valid.
       if (isCreateMode) {
+        if (documentation.length) taskData.documentation = documentation;
         if (references.length) taskData.references = references;
         taskData.type = taskType;
         taskData.project = project.trim().length > 0 ? project.trim() : undefined;
@@ -1075,6 +1083,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     if (updates.type !== undefined) setTaskType(String(updates.type));
     if (updates.project !== undefined) setProject(String(updates.project));
     if (updates.dependencies !== undefined) setDependencies(updates.dependencies as string[]);
+    if (updates.documentation !== undefined) setDocumentation(updates.documentation);
     if (updates.references !== undefined) setReferences(updates.references as string[]);
     if (updates.modifiedFiles !== undefined) setModifiedFiles(updates.modifiedFiles as string[]);
     if (updates.milestone !== undefined) setMilestone((updates.milestone ?? "") as string);
@@ -1082,11 +1091,16 @@ export const TaskDetailsModal: React.FC<Props> = ({
     // Only update server if editing existing task
     if (task) {
       try {
-        await persistTaskUpdates(updates);
+        const updated = await persistTaskUpdates(updates);
+        if ((updates.documentation || updates.references) && updated.id === task.id && modalIdentityRef.current === modalIdentity) {
+          setDocumentation(updated.documentation ?? []);
+          setReferences(updated.references ?? []);
+        }
         if (onSaved) await onSaved();
       } catch (err) {
         if (updates.status !== undefined) setStatus(task.status);
         if (err instanceof CompletionCancelled) return;
+        if (updates.documentation !== undefined) setDocumentation(task.documentation ?? []);
         if (updates.references !== undefined) setReferences(task.references ?? []);
         console.error("Failed to update task metadata", err);
         setError(err instanceof Error ? err.message : String(err));
@@ -1265,7 +1279,11 @@ export const TaskDetailsModal: React.FC<Props> = ({
   const comments = displayComments;
 
   const displayId = task?.id ?? "";
-  const documentation = task?.documentation ?? [];
+  const resolver = useMemo(() => documentResolver(documents), [documents]);
+  const resolvedLinks = new Map((task as TaskDetail | undefined)?.documentLinks?.map(link => [link.value, link]));
+  const resolveAttachment = (value: string) => resolvedLinks.get(value) ?? resolver(value);
+  const attachments = attachmentEntries({ documentation, references }, resolveAttachment);
+  const visibleReferences = [...new Set(attachments.references)].filter(ref => !modifiedFiles.includes(ref));
 
   return (
     <Modal
@@ -1527,20 +1545,12 @@ export const TaskDetailsModal: React.FC<Props> = ({
           <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
             <SectionHeader title={t("References")} />
             <div className="space-y-3">
-              {references.some(ref => !modifiedFiles.includes(ref)) ? (
+              {visibleReferences.length > 0 ? (
                 <ul className="space-y-2">
-                  {references.map((ref, idx) => {
-                    if (modifiedFiles.includes(ref)) return null;
-                    const key = decisionReferenceKey(ref);
-                    const decision = key && decisions.find(doc => documentIdsEqual(doc.id, key));
-                    return (
-                    <li key={idx} className="flex items-center gap-3 group">
+                  {visibleReferences.map((ref) => (
+                    <li key={ref} className="flex items-center gap-3 group">
                       <span className="flex-1 min-w-0">
-                        {key ? (
-                          <a className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" href={`/documentation/${key}`}>
-                            {ref}{decision && ` · ${decision.title}`}
-                          </a>
-                        ) : ref.startsWith("http://") || ref.startsWith("https://") ? (
+                        {ref.startsWith("http://") || ref.startsWith("https://") ? (
                           <ReferenceLink href={ref} />
                         ) : (
                           <code className="text-sm font-mono text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded break-all">
@@ -1551,7 +1561,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
                       {!isReadOnly && (
                         <button
                           onClick={() => {
-                            const newRefs = references.filter((_, i) => i !== idx);
+                            const newRefs = references.filter(value => value !== ref);
                             handleInlineMetaUpdate({ references: newRefs });
                           }}
                           className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-all flex-shrink-0"
@@ -1563,27 +1573,10 @@ export const TaskDetailsModal: React.FC<Props> = ({
                         </button>
                       )}
                     </li>
-                    );
-                  })}
+                  ))}
                 </ul>
               ) : (
                 <p className="text-sm text-gray-500 dark:text-gray-400">{t("No references")}</p>
-              )}
-              {!isReadOnly && decisions.length > 0 && (
-                <select
-                  aria-label={t("Link decision")}
-                  value=""
-                  disabled={saving || hasPendingUpdates || newVersionAvailable}
-                  className="w-full min-w-0 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
-                  onChange={event => {
-                    const value = event.target.value;
-                    if (value) void handleInlineMetaUpdate({ references: [...references, value] });
-                  }}
-                >
-                  <option value="">{t("Link decision")}</option>
-                  {decisions.filter(doc => !references.some(ref => decisionReferenceKey(ref) && documentIdsEqual(doc.id, ref)))
-                    .map(doc => <option key={doc.id} value={doc.id}>{doc.id} · {doc.title}{doc.decisionStatus && ` (${t(decisionStatusLabels[doc.decisionStatus])})`}</option>)}
-                </select>
               )}
               {mode === "preview" && !isReadOnly && (
                 <form
@@ -1591,7 +1584,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
                     e.preventDefault();
                     const input = e.currentTarget.elements.namedItem("newRef") as HTMLInputElement;
                     const value = input.value.trim();
-                    if (/^https?:\/\//i.test(value) && !references.includes(value)) {
+                    if (/^https?:\/\//i.test(value) && !references.includes(value) && !documentation.includes(value)) {
                       handleInlineMetaUpdate({ references: [...references, value] });
                       input.value = "";
                     }
@@ -1683,36 +1676,24 @@ export const TaskDetailsModal: React.FC<Props> = ({
           </div>
 
           {fileOpenError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{t(fileOpenError)}</p>}
-          {/* Documentation */}
-          {documentation.length > 0 && (
-            <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
-              <SectionHeader title={t("Documentation")} />
-              <div className="space-y-2">
-                <ul className="space-y-2">
-                  {documentation.map((doc, idx) => (
-                    <li key={idx} className="flex items-center gap-3">
-                      <span className="flex-1 min-w-0">
-                        {doc.startsWith("http://") || doc.startsWith("https://") ? (
-                          <a
-                            href={doc}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
-                          >
-                            {doc}
-                          </a>
-                        ) : (
-                          <code className="text-sm font-mono text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded break-all">
-                            {doc}
-                          </code>
-                        )}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          )}
+          <TaskDocuments
+            key={modalIdentity}
+            entries={attachments.documents}
+            documents={documents}
+            taskId={task?.id}
+            readOnly={isReadOnly}
+            disabled={saving || hasPendingUpdates || newVersionAvailable || demoting || refreshing}
+            resolve={resolveAttachment}
+            onChange={(value, remove) => {
+              const match = (item: string) => attachmentValue(resolveAttachment(item)) === value;
+              const existing = attachments.documents.map(entry => entry.value);
+              const remaining = attachments.references.filter(item => !match(item));
+              void handleInlineMetaUpdate({
+                documentation: remove ? existing.filter(item => !match(item)) : [...existing, value],
+                ...(remaining.length !== references.length && { references: remaining }),
+              });
+            }}
+          />
 
           {/* Acceptance Criteria */}
           <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">

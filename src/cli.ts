@@ -1972,7 +1972,10 @@ function getTaskReadOutputMode(options: ReadOutputOptions): ReadOutputMode | nul
 }
 
 taskCmd.hook("preSubcommand", (command, subcommand) => {
-	if (command.opts().json && !["list", "view", "promote-answer", "delete", "demote"].includes(subcommand.name())) {
+	if (
+		command.opts().json &&
+		!["list", "view", "promote-answer", "delete", "demote", "normalize-docs"].includes(subcommand.name())
+	) {
 		// Reported by the subcommand, like any other option it does not accept.
 		subcommand.error("error: unknown option '--json'", { code: "commander.unknownOption", exitCode: 1 });
 	}
@@ -2098,7 +2101,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	)
 	.option(
 		"--doc <documentation>",
-		"add documentation URL or file path (can be used multiple times)",
+		"attach a document ID (doc-1), URL or project-relative path (can be used multiple times)",
 		(value, previous) => {
 			const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
 			return [...soFar, value];
@@ -3956,7 +3959,7 @@ function configureEditCommand(cmd: Command) {
 		)
 		.option(
 			"--add-doc <documentation>",
-			"add documentation without replacing existing documentation (comma-separated or repeatable)",
+			"attach a doc-ID, URL or project-relative path without replacing existing documentation (comma-separated or repeatable)",
 			createMultiValueAccumulator(),
 		)
 		.option(
@@ -4088,6 +4091,47 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 configureEditCommand(taskEditCommand).action(async (taskIds: string[] | undefined, options) => {
 	await runEditCommand(taskEditTarget, taskIds, options);
 });
+
+taskCmd
+	.command("normalize-docs <id>")
+	.description("preview canonical document attachments for one task or draft; apply with the reviewed revision")
+	.option("--preview", "preview only (default)")
+	.option("--expected-impact <revision>", "apply only the reviewed preview")
+	.option("--json", "print the preview or result as JSON")
+	.action(async (id: string, options: { preview?: boolean; expectedImpact?: string; json?: boolean }) => {
+		if (options.preview && options.expectedImpact !== undefined)
+			throw new Error("Choose either --preview or --expected-impact.");
+		const core = new Core(await requireProjectRoot());
+		const draft = /^draft-/i.test(id) ? await core.filesystem.resolveDraftReference(id) : null;
+		if (!draft && /^draft-/i.test(id)) throw new Error(`Active draft not found: ${id}`);
+		const json = taskReadOptions(options).json;
+		if (options.expectedImpact !== undefined) {
+			const input = { attachmentRevision: options.expectedImpact };
+			const task = draft
+				? await core.updateDraftFromInput(draft, input)
+				: await core.updateTaskFromInput(id, input, undefined, { includeCrossBranch: false });
+			if (json)
+				return printJson({
+					schemaVersion: 1,
+					kind: "task-normalize-docs",
+					id: task.id,
+					documentation: task.documentation ?? [],
+					references: task.references ?? [],
+				});
+			console.log(`Normalized documentation for ${task.id}.`);
+			return;
+		}
+		const task = draft?.task ?? (await core.loadTaskById(id, { includeCrossBranch: false }));
+		if (draft) draft.task.id = draft.canonicalId;
+		if (!task || task.source === "archived") throw new Error(`Active task or draft not found: ${id}`);
+		const { previewAttachments } = await import("./core/task-documents.ts");
+		const preview = await previewAttachments(core, task);
+		if (json) return printJson({ schemaVersion: 1, kind: "task-normalize-docs-preview", ...preview });
+		console.log(
+			`${task.id} · ${preview.changed ? "Preview" : "No changes"}\nBefore: ${JSON.stringify(preview.before)}\nAfter:  ${JSON.stringify(preview.after)}`,
+		);
+		if (preview.changed) console.log(`backlog task normalize-docs ${task.id} --expected-impact ${preview.revision}`);
+	});
 
 // Note: Implementation notes appending is handled via `task edit --append-notes` only.
 
@@ -5288,7 +5332,7 @@ addHelpSchema(docCmd.command("delete <docId>"), {
 	required: [{ name: "docId", type: "Document ID", description: "Archived document to delete" }],
 	optional: [],
 	writes:
-		"Permanently removes an archived document's file from backlog/archive/docs; a file that is a symbolic link is removed as a link. A document must be archived first (backlog doc archive). There is no prompt. Its ID is released once no other file and no committed file on any branch still uses the number. No task or draft is changed.",
+		"Permanently removes an archived document's file from backlog/archive/docs; a file that is a symbolic link is removed as a link. A document must be archived first (backlog doc archive). There is no prompt. Its ID is released only when no file, branch or document attachment still reserves the number. No task or draft is changed.",
 	output:
 		"Delete confirmation text, followed by the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived",
 	examples: ["backlog doc archive doc-1", "backlog doc delete doc-1"],

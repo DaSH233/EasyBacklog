@@ -189,7 +189,7 @@ describe("Task details modal navigation with unsaved edits", () => {
 		const onSubmit = mock(async (_input: Partial<Task>) => {});
 		const container = await renderModal(undefined, {
 			onSubmit,
-			decisions: [
+			documents: [
 				{
 					id: "doc-1",
 					type: "decision",
@@ -201,13 +201,57 @@ describe("Task details modal navigation with unsaved edits", () => {
 			],
 		});
 		await typeInto(container.querySelector<HTMLInputElement>('input[placeholder="Enter task title"]')!, "Export dates");
-		const select = container.querySelector<HTMLSelectElement>('select[aria-label="Link decision"]')!;
-		await act(async () => {
-			select.value = "doc-1";
-			select.dispatchEvent(new window.Event("change", { bubbles: true }));
-		});
+		await click(Array.from(container.querySelectorAll("button")).find(b=>b.textContent?.includes("Add document"))!);
+		await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Search documents"]')!,"UTC");
+		await click(Array.from(container.querySelectorAll("button")).find(b=>b.textContent?.includes("Use UTC"))!);
+		expect(container.querySelector('a[href="/documentation/doc-1"]')?.textContent).toBe("Use UTC");
 		await click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Create")!);
-		expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ title: "Export dates", references: ["doc-1"] });
+		expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ title: "Export dates", documentation: ["doc-1"] });
+	});
+
+	it("detaches all aliases of a document without dropping other legacy documents or issue links", async () => {
+		const url = "https://example.org/guide";
+		const issue = "https://example.org/issues/9";
+		const result = { ...task, revision: "r2", references: [issue], documentation: [url, "doc-2"] };
+		const update = spyOn(apiClient, "updateTask").mockResolvedValue(result);
+		try {
+			const container = await renderModal({
+				...task, revision: "r1", documentation: ["doc-1", url], references: ["#DOC-01", "doc-2", issue],
+			}, {
+				documents: ["Guide", "API"].map((title, index) => ({
+					id: "doc-" + (index + 1), title, type: "guide", rawContent: "", createdDate: task.createdDate,
+				})),
+			});
+			expect(container.querySelectorAll('a[href="/documentation/doc-1"]')).toHaveLength(1);
+			expect(container.querySelector('a[href="/documentation/doc-2"]')?.textContent).toBe("API");
+			expect(container.querySelector('a[href="https://example.org/guide"]')?.getAttribute("target")).toBe("_blank");
+			await click(container.querySelector('button[aria-label="Detach document doc-1"]')!);
+			expect(update).toHaveBeenCalledWith(task.id, {
+				expectedRevision: "r1", documentation: result.documentation, references: result.references,
+			});
+			expect(container.querySelector('a[href="/documentation/doc-1"]')).toBeNull();
+			expect(container.querySelector('a[href="/documentation/doc-2"]')).toBeTruthy();
+		} finally {
+			update.mockRestore();
+		}
+	});
+
+	it("shows archived, ambiguous and broken attachments safely on read-only tasks", async () => {
+		const record = {
+			...task, source: "archived" as const, documentation: ["doc-1", "doc-2", "doc-3", "javascript:alert(1)"],
+			documentLinks: [
+				{value:"doc-1",key:"doc-1",document:{id:"doc-1",title:"Old Guide",type:"guide",archived:true}},
+				{value:"doc-2",ambiguous:true},
+				{value:"doc-3",missing:true},
+			],
+		};
+		const container = await renderModal(record);
+		expect(container.querySelector('a[href="/documentation/doc-1"]')?.textContent).toBe("Old Guide");
+		expect(container.textContent).toContain("Archived");
+		expect(container.textContent).toContain("Ambiguous document");
+		expect(container.textContent).toContain("Broken link");
+		expect(container.querySelector('a[href^="javascript:"], a[href="/documentation/doc-2"], a[href="/documentation/doc-3"]')).toBeNull();
+		expect(container.querySelector('[aria-label^="Detach document"]')).toBeNull();
 	});
 
 	it("proposes the recorded answer once with an editable title and links back to the document", async () => {

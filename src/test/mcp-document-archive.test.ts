@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { McpServer } from "../mcp/server.ts";
 import { registerDocumentTools } from "../mcp/tools/documents/index.ts";
-import { createTestDirOutsideRepository, initializeTestProject, safeCleanup } from "./test-utils.ts";
+import {
+	createTestDirOutsideRepository,
+	initializeTestProject,
+	legacyTaskWithDocs,
+	safeCleanup,
+} from "./test-utils.ts";
 
 let TEST_DIR: string;
 let mcpServer: McpServer;
@@ -92,9 +97,9 @@ describe("MCP document_archive", () => {
 		const name = await createDocument("API Guidelines");
 		const path = `backlog/docs/${name}`;
 		const before = await readFile(docsPath(name), "utf8");
-		await mcpServer.createTaskFromInput({ title: "Names the file", documentation: [path] });
-		await mcpServer.createTaskFromInput({ title: "Names a URL", documentation: [`https://example.com/${path}`] });
-		await mcpServer.createTaskFromInput({ title: "Draft", status: "Draft", documentation: [`./${path}#usage`] });
+		await legacyTaskWithDocs(mcpServer, { title: "Names the file", documentation: [path] });
+		await legacyTaskWithDocs(mcpServer, { title: "Names a URL", documentation: [`https://example.com/${path}`] });
+		await legacyTaskWithDocs(mcpServer, { title: "Draft", status: "Draft", documentation: [`./${path}#usage`] });
 		const tasksBefore = await readFolder(join(TEST_DIR, "backlog", "tasks"));
 		const draftsBefore = await readFolder(join(TEST_DIR, "backlog", "drafts"));
 

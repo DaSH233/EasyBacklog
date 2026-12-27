@@ -33,7 +33,7 @@ export function isExactTaskReference(reference: string, taskId: string): boolean
  * written from the project root with forward slashes such as
  * `backlog/docs/guides/doc-3 - API-Guidelines.md`.
  *
- * `documentation` holds free text: paths and URLs, not record IDs. An entry names the file when it
+ * An ID stays valid across moves. Only report a path as stale when it
  * is that path, optionally with `./` in front of it or with `#` and a fragment after it. Nothing
  * else counts: not a URL, not an absolute path, and not a bare ID such as `doc-3`.
  */

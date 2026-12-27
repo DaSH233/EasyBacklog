@@ -2,7 +2,15 @@ import { taskWithDetails } from "../markdown/task-body.ts";
 import { isWorkingCopyTask, type Task } from "../types/index.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { fromAnswer } from "../utils/document-decision.ts";
+import { documentReferenceKey } from "../utils/document-id.ts";
 import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
+import {
+	attachmentEntries,
+	attachmentValue,
+	type DocumentLink,
+	documentResolver,
+	localDocumentPath,
+} from "../utils/task-documents.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import type { Core } from "./backlog.ts";
 
@@ -87,7 +95,11 @@ export type TaskListItem = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
  * cannot forget to populate the fields, which is why they are required here rather than optional
  * on `Task`.
  */
-export type TaskDetail = Task & { dependencyGraph: DependencyGraph; readiness: TaskReadiness };
+export type TaskDetail = Task & {
+	documentLinks?: DocumentLink[];
+	dependencyGraph: DependencyGraph;
+	readiness: TaskReadiness;
+};
 
 /**
  * Attach the derived relationships using a corpus the caller already holds.
@@ -125,14 +137,53 @@ export async function loadTaskDetail(
 	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
 ): Promise<TaskDetail> {
 	const detail = toTaskDetail(task, await loadTaskCorpus(core, options));
-	if (isWorkingCopyTask(task) && detail.questions?.some((q) => q.answer)) {
-		const docs = [...(await core.filesystem.listDocuments()), ...(await core.filesystem.listArchivedDocuments())];
-		detail.questions = detail.questions.map((q) => {
-			const matches = docs.filter((doc) => fromAnswer(doc, task, q));
-			return matches.length === 1 ? { ...q, decisionId: matches[0]?.id } : q;
-		});
+	const questions = isWorkingCopyTask(task) && detail.questions?.some((q) => q.answer);
+	const values = [...(task.documentation ?? []), ...(task.references ?? [])];
+	if (values.length || questions) {
+		const { docs, resolve } = await attachmentLibrary(core, values, questions);
+		const links = values.map(resolve).filter((link) => link.ambiguous || link.key);
+		if (links.length) detail.documentLinks = links;
+		if (questions)
+			detail.questions = detail.questions?.map((q) => {
+				const matches = docs.filter((doc) => fromAnswer(doc, task, q));
+				return matches.length === 1 ? { ...q, decisionId: matches[0]?.id } : q;
+			});
 	}
 	return detail;
+}
+
+export async function attachmentLibrary(core: Core, values: string[], includeQuestions = false) {
+	const base = core.filesystem.backlogDirName.replaceAll("\\", "/");
+	const linked = values.some((value) => {
+		const path = localDocumentPath(value);
+		return (
+			documentReferenceKey(value) || path?.startsWith(`${base}/docs/`) || path?.startsWith(`${base}/archive/docs/`)
+		);
+	});
+	const docs =
+		linked || includeQuestions
+			? (await Promise.all([core.filesystem.listDocuments(), core.filesystem.listArchivedDocuments()])).flat()
+			: [];
+	return { docs, resolve: documentResolver(docs, base) };
+}
+
+export function displayAttachments(task: Task | TaskDetail) {
+	const links = new Map(("documentLinks" in task ? task.documentLinks : undefined)?.map((link) => [link.value, link]));
+	const fallback = documentResolver([]);
+	const { references, documents } = attachmentEntries(task, (value) => links.get(value) ?? fallback(value));
+	const documentation = new Map<string, string>();
+	for (const link of documents) {
+		const key = attachmentValue(link);
+		const doc = link.document;
+		const labels = [
+			doc?.decisionStatus,
+			doc?.archived ? "archived" : undefined,
+			link.ambiguous ? "ambiguous" : undefined,
+			links.get(link.value)?.missing ? "missing" : undefined,
+		].filter(Boolean);
+		documentation.set(key, key + (doc ? ` — ${doc.title}` : "") + (labels.length ? ` [${labels.join(", ")}]` : ""));
+	}
+	return { references, documentation: [...documentation.values()] };
 }
 
 /**

@@ -33,7 +33,7 @@ import {
 } from "../types/index.ts";
 import { launchBrowser } from "../utils/browser-launch.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
-import { documentNotFoundMessage } from "../utils/document-id.ts";
+import { documentNotFoundMessage, documentReferenceKey } from "../utils/document-id.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { openInEditor } from "../utils/editor.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
@@ -48,6 +48,7 @@ import {
 } from "../utils/project-config.ts";
 import { RecordChangedError } from "../utils/record-revision.ts";
 import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../utils/status.ts";
+import { localDocumentPath, webAddress } from "../utils/task-documents.ts";
 import { taskFilterValues } from "../utils/task-filter-params.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
@@ -279,6 +280,14 @@ export async function findNextAvailablePort(startPort: number, maxPort = MAX_POR
 		}
 	}
 	return null;
+}
+
+function validAttachments(data: Partial<Task>) {
+	return [data.references, data.documentation].every(
+		(values) =>
+			values === undefined ||
+			(Array.isArray(values) && values.every((value) => typeof value === "string" && !!value.trim())),
+	);
 }
 
 function taskWriteProblem(error: unknown): Response | null {
@@ -1090,6 +1099,8 @@ export class BacklogServer {
 		if (!payload || typeof payload.title !== "string" || payload.title.trim().length === 0) {
 			return Response.json({ error: "Title is required" }, { status: 400 });
 		}
+		if (!validAttachments(payload))
+			return Response.json({ error: "Expected lists of document or reference strings" }, { status: 400 });
 		const dueDate = parseDueDatePayload(payload.dueDate, false);
 		if (!dueDate.ok) return Response.json({ error: dueDate.error }, { status: 400 });
 
@@ -1123,6 +1134,7 @@ export class BacklogServer {
 				assignee: payload.assignee,
 				dependencies: payload.dependencies,
 				references: payload.references,
+				documentation: payload.documentation,
 				modifiedFiles: payload.modifiedFiles,
 				parentTaskId: payload.parentTaskId,
 				implementationPlan: payload.implementationPlan,
@@ -1183,7 +1195,15 @@ export class BacklogServer {
 		const resolved = await this.resolveDetailTask(taskId);
 		if (resolved instanceof Response) return resolved;
 		await this.ensureServicesReady();
-		return Response.json(await loadTaskDetail(this.core, resolved, { includeCrossBranch: true }));
+		const detail = await loadTaskDetail(this.core, resolved, { includeCrossBranch: true });
+		const linked = new Set(detail.documentLinks?.map((link) => link.value));
+		for (const value of new Set(detail.documentation)) {
+			if (linked.has(value) || webAddress(value)) continue;
+			const file = !detail.branch && localDocumentPath(value) ? await this.resolveTaskFile(value, true) : null;
+			detail.documentLinks ??= [];
+			detail.documentLinks.push({ value, missing: typeof file !== "string" });
+		}
+		return Response.json(detail);
 	}
 
 	private async handleOpenTaskFile(req: Request, taskId: string): Promise<Response> {
@@ -1200,23 +1220,19 @@ export class BacklogServer {
 		} catch {
 			return Response.json({ error: "Expected JSON" }, { status: 400 });
 		}
-		if (typeof path !== "string" || !task.modifiedFiles?.includes(path)) {
-			return Response.json({ error: "File is not listed in this task's modified files" }, { status: 404 });
+		if (
+			typeof path !== "string" ||
+			(!task.modifiedFiles?.includes(path) &&
+				(!task.documentation?.includes(path) || documentReferenceKey(path) || task.branch))
+		) {
+			return Response.json(
+				{ error: "File is not listed in this task's modified files or documentation" },
+				{ status: 404 },
+			);
 		}
-		const normalized = path.replaceAll("\\", "/");
-		if (!normalized || isAbsolute(normalized) || normalized.includes(":") || normalized.split("/").includes("..")) {
-			return Response.json({ error: "Only files inside the project can be opened" }, { status: 400 });
-		}
+		const filePath = await this.resolveTaskFile(path, task.documentation?.includes(path));
+		if (typeof filePath !== "string") return filePath;
 		try {
-			const root = await realpath(this.core.filesystem.rootDir);
-			const filePath = await realpath(resolve(root, normalized));
-			const withinRoot = relative(root, filePath);
-			if (withinRoot === ".." || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) {
-				return Response.json({ error: "Only files inside the project can be opened" }, { status: 403 });
-			}
-			const file = Bun.file(filePath);
-			const stat = await file.stat();
-			if (!stat.isFile()) return Response.json({ error: "Path is not a file" }, { status: 400 });
 			const opened = await openInEditor(filePath, await this.core.filesystem.loadConfig(), { wait: false });
 			return opened
 				? Response.json({ success: true })
@@ -1224,6 +1240,32 @@ export class BacklogServer {
 						{ error: "Could not open the editor. Set defaultEditor with backlog config set defaultEditor <command>." },
 						{ status: 503 },
 					);
+		} catch {
+			return Response.json({ error: "File not found or unavailable" }, { status: 404 });
+		}
+	}
+
+	private async resolveTaskFile(path: string, allowFragment = false): Promise<string | Response> {
+		const normalized = localDocumentPath(path);
+		if (!normalized || isAbsolute(normalized)) {
+			return Response.json({ error: "Only files inside the project can be opened" }, { status: 400 });
+		}
+		try {
+			const root = await realpath(this.core.filesystem.rootDir);
+			const filePath = await realpath(resolve(root, normalized)).catch((err) => {
+				// A literal filename containing "#" takes precedence over a section link.
+				const hash = normalized.indexOf("#", 1);
+				if (!allowFragment || hash < 0 || err.code !== "ENOENT") throw err;
+				return realpath(resolve(root, normalized.slice(0, hash)));
+			});
+			const withinRoot = relative(root, filePath);
+			if (withinRoot === ".." || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) {
+				return Response.json({ error: "Only files inside the project can be opened" }, { status: 403 });
+			}
+			const file = Bun.file(filePath);
+			const stat = await file.stat();
+			if (!stat.isFile()) return Response.json({ error: "Path is not a file" }, { status: 400 });
+			return filePath;
 		} catch {
 			return Response.json({ error: "File not found or unavailable" }, { status: 404 });
 		}
@@ -1304,6 +1346,9 @@ export class BacklogServer {
 			updateInput.dependencies = updates.dependencies;
 		}
 
+		if (!validAttachments(updates))
+			return Response.json({ error: "Expected lists of document or reference strings" }, { status: 400 });
+		if (updates.documentation !== undefined) updateInput.documentation = updates.documentation;
 		if ("references" in updates && Array.isArray(updates.references)) {
 			updateInput.references = updates.references;
 		}

@@ -1,7 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Task } from "../types/index.ts";
-import { decisionReferenceKey } from "../utils/document-decision.ts";
-import { documentIdKey } from "../utils/document-id.ts";
+import { documentIdKey, documentReferenceKey } from "../utils/document-id.ts";
 
 type RecordIdentity = { id: string; title: string };
 type Node = { type: string; value?: string; url?: string; children?: Node[] };
@@ -103,6 +102,6 @@ export function taskMentionsDocument(task: Task, key: string, parse = fromMarkdo
 
 export function explicitlyReferencesDocument(task: Task, key: string) {
 	return [...(task.references ?? task.rowSummary?.decisionReferences ?? []), ...(task.documentation ?? [])].some(
-		(ref) => decisionReferenceKey(ref) === key,
+		(ref) => documentReferenceKey(ref) === key,
 	);
 }

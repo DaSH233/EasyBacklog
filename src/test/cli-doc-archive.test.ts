@@ -11,6 +11,7 @@ import {
 	initializeFilesystemTestProject,
 	initializeTestProject,
 	isWindows,
+	legacyTaskWithDocs,
 	runCliInPseudoTerminal,
 	safeCleanup,
 } from "./test-utils.ts";
@@ -350,7 +351,7 @@ describe("backlog doc archive", () => {
 		const path = `backlog/docs/guides/${name}`;
 		const core = new Core(TEST_DIR);
 		const createTask = async (title: string, documentation: string, status?: string) =>
-			(await core.createTaskFromInput({ title, documentation: [documentation], status })).task.id;
+			(await legacyTaskWithDocs(core, { title, documentation: [documentation], status })).task.id;
 
 		// These name the file: the path from the project root, with "./" in front, or with a fragment.
 		expect(await createTask("Exact path", path)).toBe("TASK-1");
@@ -388,7 +389,7 @@ describe("backlog doc archive", () => {
 	it("still names a draft when another draft cannot be read", async () => {
 		const name = await createDocument("API Guidelines");
 		const core = new Core(TEST_DIR);
-		const draft = await core.createTaskFromInput({
+		const draft = await legacyTaskWithDocs(core, {
 			title: "Draft",
 			documentation: [`backlog/docs/${name}`],
 			status: "Draft",
@@ -444,9 +445,9 @@ describe("backlog doc archive in a project with another backlog folder", () => {
 		await initializeFilesystemTestProject(core, "Hidden Backlog Folder", ".backlog");
 		const first = (await core.createDocumentFromInput({ title: "First", path: "guides", content: "" })).path ?? "";
 		const second = (await core.createDocumentFromInput({ title: "Second", content: "" })).path ?? "";
-		await core.createTaskFromInput({ title: "Names the file", documentation: [`.backlog/docs/${first}`] });
+		await legacyTaskWithDocs(core, { title: "Names the file", documentation: [`.backlog/docs/${first}`] });
 		// The same path under the default folder name is another file.
-		await core.createTaskFromInput({ title: "Other folder name", documentation: [`backlog/docs/${first}`] });
+		await legacyTaskWithDocs(core, { title: "Other folder name", documentation: [`backlog/docs/${first}`] });
 
 		const archived = await backlog("doc", "archive", "doc-1");
 
@@ -521,7 +522,7 @@ describe.skipIf(isWindows())("backlog doc archive with symbolic links", () => {
 		const name = await createDocument("Nested", folder);
 		await symlink(target, docsPath(link));
 		// The task names the file by the path of the folder it is really in.
-		await new Core(TEST_DIR).createTaskFromInput({
+		await legacyTaskWithDocs(new Core(TEST_DIR), {
 			title: "Names the document",
 			documentation: [`backlog/docs/${folder}/${name}`],
 		});

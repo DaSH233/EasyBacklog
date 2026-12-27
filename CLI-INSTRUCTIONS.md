@@ -63,7 +63,9 @@ Humans and agents can run `backlog instructions` for workflow guides and `backlo
 | View as JSON | `backlog task 7 --json` |
 | Edit        | `backlog task edit 7 -a @sara -l auth,backend`       |
 | Replace documentation | `backlog task edit 7 --doc docs/spec.md --doc docs/api.md` |
-| Add documentation | `backlog task edit 7 --add-doc docs/spec.md --add-doc docs/api.md` |
+| Add documentation | `backlog task edit 7 --add-doc doc-1 --add-doc docs/api.md` |
+| Preview attachment cleanup | `backlog task normalize-docs TASK-1 --preview --json` |
+| Apply the reviewed result | `backlog task normalize-docs TASK-1 --expected-impact <revision>` |
 | Remove documentation | `backlog task edit 7 --remove-doc docs/spec.md` |
 | Clear documentation | `backlog task edit 7 --clear-docs` |
 | Add plan    | `backlog task edit 7 --plan "Implementation approach"`    |
@@ -413,16 +415,18 @@ Use `backlog browser --help` for browser startup options. For a background proce
 | View doc | `backlog doc view doc-1` |
 | Archive doc | `backlog doc archive doc-1` (move the document to `backlog/archive/docs/`; its ID stays reserved and it becomes read-only) |
 | Restore doc | `backlog doc restore doc-1` (move an archived document back to `backlog/docs/` with the same ID) |
-| Delete doc | `backlog doc delete doc-1` (archived documents only; no prompt; removes the file and releases the ID) |
+| Delete doc | `backlog doc delete doc-1` (archived documents only; no prompt; removes the file but linked IDs stay reserved) |
 
 - Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree.
 - Create and move documents, including decisions, in visible directories. Paths like `v1.1` and `.` work. Hidden subdirectories like `guides/.hidden` cannot be indexed and are rejected before writing.
+- Store attachments in `documentation` as document IDs (including decisions), project-relative file paths or HTTP(S) URLs. Keep issues and PRs in `references`. A document ID survives moves and archival.
+- Older spellings such as `#DOC-01`, legacy document references and uniquely matched document paths are recognized on read. To migrate one active task or draft, compare `before` and `after` from `task normalize-docs <id> --preview --json`, then supply its `revision` to `--expected-impact`. Preview again if the record or conversion changed. No other record is updated.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The created output includes the persisted docs-relative file path, such as `backlog/docs/guides/doc-1 - New-Guide.md`.
 - Use `backlog doc update doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-t/--type`, `--tags`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
 - Use `backlog doc search "query"` for scoped document search with plain text output that includes document IDs and follow-up `backlog doc view <docId>` commands. Use `--limit <number>` to cap results.
 - Use `backlog doc archive doc-1` to archive a document you no longer need. Its file moves unchanged to the same relative path under `backlog/archive/docs/`, and its ID stays reserved, so no new document receives it. An archived document leaves `backlog doc list` and search, stays viewable with `backlog doc view <docId>`, and is read-only: `backlog doc update` on it fails until it is restored. Archiving changes no task. The command prints the tasks and drafts whose documentation list names the moved file, so you can update them.
 - Use `backlog doc restore doc-1` to bring an archived document back. Its file moves unchanged to the same relative path under `backlog/docs/`, and it keeps its ID and can be updated again. A file already at that path is never replaced.
-- Removing a document takes two steps: `backlog doc archive doc-1`, then `backlog doc delete doc-1`. Delete works only on an archived document and asks no question. It removes the file from `backlog/archive/docs/` (a file that is a symbolic link is removed as a link) and releases the ID once no other file and no committed file on any branch uses the number. Delete changes no task: it prints the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived.
+- Removing a document takes two steps: `backlog doc archive doc-1`, then `backlog doc delete doc-1`. Delete works only on an archived document and asks no question. It removes the file from `backlog/archive/docs/` (a file that is a symbolic link is removed as a link) and releases the ID once no file, branch or document attachment reserves the number. Delete changes no task: it prints the tasks and drafts that link to the deleted ID or name the original or archived file path.
 - Document paths are always relative to the docs directory. Absolute paths and traversal segments such as `..` are rejected.
 
 Document updates automatically keep unknown top-level YAML frontmatter keys, including their written values and comments. No configuration is needed. If preserving a YAML reference would break it or prevent applying a change to a Backlog-owned field, the save fails with a clear error and leaves the file and path unchanged. For example, `owner: *name` refers to the value marked with `&name`; edit that reference or its anchor in the file before trying again.
@@ -451,7 +455,7 @@ backlog decision history doc-1
 - `list` searches active decisions by ID, title, body, tags and source task. `history` follows replacements in both directions, shows tasks linked to the selected record and reports a current decision only if the final record is accepted and active. A missing replacement is reported explicitly.
 - `create` starts a proposal. Supply `--content` to replace the template. Use `accept`, `reject` or `supersede … --by …` only for an explicitly confirmed choice. Superseding a record leaves the replacement's status unchanged.
 - `backlog task promote-answer TASK-1 2` creates a proposal from the second question and its recorded answer. Optional `--title` and `--decision` override the suggested text. The source question stays intact. Repeating the operation returns the existing decision, even if archived.
-- To associate an existing decision, use `backlog task create "Update exports" --ref doc-2` or `backlog task edit TASK-1 --add-ref doc-2`. Use the decision's document ID in `references`. Explicit `doc-N` references in local tasks and drafts, including archived records, reserve that number even after the document is deleted.
+- To associate an existing decision, use `backlog task create "Update exports" --doc doc-2` or `backlog task edit TASK-1 --add-doc doc-2`. Use the decision's document ID in `documentation`. Explicit `doc-N` attachments and legacy references in local tasks and drafts, including archived records, reserve that number even after the document is deleted.
 - These decision commands and `task promote-answer` support `--json`. Read commands also support `--plain`.
 
 ### Migrating legacy decision records

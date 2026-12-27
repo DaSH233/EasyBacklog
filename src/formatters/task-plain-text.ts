@@ -1,4 +1,4 @@
-import type { TaskDetail } from "../core/task-detail.ts";
+import { displayAttachments, type TaskDetail } from "../core/task-detail.ts";
 import type { ChecklistItemNumbers, Task, WorkflowHistoryEntry } from "../types/index.ts";
 import type { ChecklistItem } from "../ui/checklist.ts";
 import { transformCodePathsPlain } from "../ui/code-path.ts";
@@ -151,12 +151,13 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 		}
 	}
 
-	if (task.references?.length) {
-		lines.push(`References: ${task.references.join(", ")}`);
+	const attachments = displayAttachments(task);
+	if (attachments.references?.length) {
+		lines.push(`References: ${attachments.references.join(", ")}`);
 	}
 
-	if (task.documentation?.length) {
-		lines.push(`Documentation: ${task.documentation.join(", ")}`);
+	if (attachments.documentation?.length) {
+		lines.push(`Documentation: ${attachments.documentation.join(", ")}`);
 	}
 
 	// Every plain task output is a detail read, so this replaces the raw dependency ID list entirely.

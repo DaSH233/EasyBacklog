@@ -8,6 +8,7 @@ import blessed, { box, line, scrollabletext } from "neo-neo-bblessed";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
 import {
+	displayAttachments,
 	loadTaskDetail,
 	type TaskCorpus,
 	type TaskDetail,
@@ -1811,9 +1812,10 @@ export function generateDetailContent(
 	bodyContent.push(descriptionContent);
 	bodyContent.push("");
 
-	if (task.references?.length) {
+	const attachments = displayAttachments(task);
+	if (attachments.references?.length) {
 		bodyContent.push(formatHeading("References", 2));
-		const formattedRefs = task.references.map((ref) => {
+		const formattedRefs = attachments.references.map((ref) => {
 			// Color URLs differently from file paths
 			if (ref.startsWith("http://") || ref.startsWith("https://")) {
 				return `  {cyan-fg}${ref}{/}`;
@@ -1824,9 +1826,9 @@ export function generateDetailContent(
 		bodyContent.push("");
 	}
 
-	if (task.documentation?.length) {
+	if (attachments.documentation?.length) {
 		bodyContent.push(formatHeading("Documentation", 2));
-		const formattedDocs = task.documentation.map((doc) => {
+		const formattedDocs = attachments.documentation.map((doc) => {
 			if (doc.startsWith("http://") || doc.startsWith("https://")) {
 				return `  {cyan-fg}${doc}{/}`;
 			}

@@ -29,7 +29,7 @@ Use `task_ask` with `id`, `body` and optional `author`. Find tasks awaiting feed
 - Search `decision_list` by `status` and `search`. Use `decision_view` and `decision_history` with a document `id` to read a decision, trace replacements and check related tasks.
 - To preview a demotion, call `task_edit` with `id`, `status: "Draft"` and `preview: true`. For deletion, call `task_delete` with an archived ID and `preview: true`. Check `affected` and repeat without `preview`, passing `revision` as `expectedImpact`. A conflict requires a fresh preview. Use the new ID after conversion.
 - `task_view` includes recorded status and checklist changes. Checklist numbers describe the list at the time of the change. Earlier history may be unknown. Lists and search omit the history and require every supplied label.
-- Use `decision_create` with `title` and optional `content` to propose a choice. `task_promote_answer` takes the task `id`, question `number` and optional `title` and `decision` overrides. It preserves the answer and returns the same decision on repeat calls. Use the document ID in task `references` to link an existing decision.
+- Use `decision_create` with `title` and optional `content` to propose a choice. `task_promote_answer` takes the task `id`, question `number` and optional `title` and `decision` overrides. It preserves the answer and returns the same decision on repeat calls. Use the decision's document ID in task `documentation`, for example `doc-1`. Older document IDs in `references` remain readable.
 - Use `decision_accept`, `decision_reject` or `decision_supersede` with a document `id` only for a confirmed choice. For `decision_supersede` pass the replacement ID in `by`. The replacement's status stays unchanged.
 
 For shared architectural choices use `document_create` with `type: "decision"`. Use `document_update` with the document ID and `decisionStatus` to set `proposed` (default), `accepted`, `rejected`, or `superseded` without changing the body. Use `supersededBy` with a replacement decision document ID to link the older decision. An empty string removes the link. See [Migrating legacy decision records](../../CLI-INSTRUCTIONS.md#migrating-legacy-decision-records) for records from the retired standalone module.
@@ -46,7 +46,7 @@ the moved file.
 `document_restore` and `document_delete` call `Core.restoreDocument` and `Core.deleteDocument`, the functions behind
 `backlog doc restore` and `backlog doc delete`. Restore moves an archived document's file back, unchanged, to the same
 relative path under `backlog/docs/`. Delete works only on an archived document, asks no question, removes its file and
-releases its ID; the result names the tasks and drafts whose documentation list names the removed file.
+releases its ID when no other file, branch or document attachment reserves the number. The result names tasks and drafts that still link to the ID or file.
 
 ## Development workflow
 

@@ -115,14 +115,15 @@ Use CLI commands for Backlog changes:
 - Create docs: `backlog doc create "Title" --content "Initial markdown"` (multiline bodies use real newlines). Omit `--content` for the selected type's template, or pass `--content ""` for an empty body. The default type is `other`.
 - Use `backlog overview --plain` to check open questions, proposed decisions and task progress. Use `backlog task list --needs-feedback --plain` to find the tasks that need an answer.
 - Find shared decisions with `backlog decision list --status accepted --search "topic"`. Read `backlog decision view doc-1` and `backlog decision history doc-1` to check replacements and related tasks.
-- Start a proposal with `backlog decision create "Title"` or `backlog task promote-answer {{TASK_ID:123}} 1`. Repeating promotion returns the linked decision. Link an existing decision with `backlog task edit {{TASK_ID:123}} --add-ref doc-1`.
+- Start a proposal with `backlog decision create "Title"` or `backlog task promote-answer {{TASK_ID:123}} 1`. Repeating promotion returns the linked decision. Link an existing decision with `backlog task edit {{TASK_ID:123}} --add-doc doc-1`.
 - For a confirmed choice, use `backlog decision accept doc-1`, `backlog decision reject doc-1` or `backlog decision supersede doc-1 --by doc-2`. The last command changes only the older decision.
-- Link an older decision to its successor with `backlog doc update doc-1 --superseded-by doc-2`. Use `--superseded-by ""` to remove only the link. The link reserves the replacement ID even after deletion. Local tasks and drafts, including archived records, also reserve document IDs explicitly listed as `doc-N` in `references`.
+- Link an older decision to its successor with `backlog doc update doc-1 --superseded-by doc-2`. Use `--superseded-by ""` to remove only the link. The link reserves the replacement ID even after deletion. Local tasks and drafts, including archived records, also reserve document IDs explicitly listed as `doc-N` in `documentation` or legacy `references`.
+- Attach documents and decisions by ID, local files by project-relative path and external documentation by HTTP(S) URL. Keep issue and PR links in `references`. Review `backlog task normalize-docs <id> --preview --json` before applying a legacy conversion with `--expected-impact <revision>`.
 - Create a decision: `backlog doc create "Title" --type decision`. Use `backlog doc update doc-1 --status accepted` to change just the status. Decisions support `proposed` (default), `accepted`, `rejected`, and `superseded`.
 - Update docs: `backlog doc update doc-1 --content "Markdown"`
 - Archive docs: `backlog doc archive doc-1` moves the file to `backlog/archive/docs/`. The ID stays reserved. The document stays viewable with `backlog doc view` and is read-only. Tasks and drafts whose documentation names the file are printed, not changed.
 - Restore docs: `backlog doc restore doc-1` moves an archived document back to `backlog/docs/` with the same ID.
-- Delete docs: archive first, then `backlog doc delete doc-1`. Delete asks no question, removes the file and releases the ID. Tasks and drafts whose documentation names the file are printed, not changed.
+- Delete docs: archive first, then `backlog doc delete doc-1`. Delete asks no question, removes the file and releases the ID once no file, branch or document attachment reserves it. Tasks and drafts whose documentation names the file are printed, not changed.
 
 For documentation links on tasks or drafts, `task edit` and `draft edit` use `--doc` to replace the full list. Use
 `--add-doc` or `--remove-doc` to change individual entries; both accept repeated flags or comma-separated values.

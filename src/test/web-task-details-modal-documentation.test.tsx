@@ -53,7 +53,7 @@ describe("Web task popup documentation display", () => {
 		expect(html).toContain("https://docs.example.com");
 	});
 
-	it("hides documentation section when empty", () => {
+	it("offers adding the first attachment without a remove action", () => {
 		setupDom();
 
 		const task: Task = {
@@ -73,6 +73,7 @@ describe("Web task popup documentation display", () => {
 			</ThemeProvider>,
 		);
 
-		expect(html).not.toContain("Documentation");
+		expect(html).toContain("Add document");
+		expect(html).not.toContain("Detach document");
 	});
 });

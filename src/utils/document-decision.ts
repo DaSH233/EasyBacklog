@@ -7,7 +7,6 @@ import {
 	type Task,
 	type TaskQuestion,
 } from "../types/index.ts";
-import { documentIdKey } from "./document-id.ts";
 import { isValidTaskId, taskIdsEqual } from "./task-id.ts";
 
 export function documentDecisionStatus(type: DocumentType, value: unknown): DecisionStatus | undefined {
@@ -38,10 +37,6 @@ export function fromAnswer(doc: Document, task: Task, question: TaskQuestion): b
 		source.askedAt === question.createdDate &&
 		taskIdsEqual(task.id, source.taskId)
 	);
-}
-
-export function decisionReferenceKey(value: string) {
-	return /^doc-\d+$/i.test(value.trim()) ? documentIdKey(value) : null;
 }
 
 export function filterDecisions(docs: Document[], status?: string, query?: string) {

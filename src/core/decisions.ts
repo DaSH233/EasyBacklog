@@ -96,7 +96,7 @@ export async function decisionHistory(core: Core, id: string) {
 			if (record) chain.push(record);
 		}
 	}
-	const tasks = await documentBacklinks(core, selected);
+	const tasks = await documentBacklinks(core, selected, docs);
 	return {
 		id: selected.id,
 		history: chain.reverse().map(decisionSummary),

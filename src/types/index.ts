@@ -199,6 +199,7 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	attachmentRevision?: string;
 	force?: boolean;
 	expectedRevision?: string;
 	title?: string;

@@ -22,6 +22,7 @@ import {
 	initializeFilesystemTestProject,
 	initializeTestProject,
 	isWindows,
+	legacyTaskWithDocs,
 	safeCleanup,
 } from "./test-utils.ts";
 
@@ -166,11 +167,11 @@ describe("backlog doc restore", () => {
 	it("names the tasks and drafts that list the archive path the file left, and changes none of them", async () => {
 		const name = await createArchivedDocument("Moved twice");
 		const core = new Core(TEST_DIR);
-		await core.createTaskFromInput({
+		await legacyTaskWithDocs(core, {
 			title: "Names the archive path",
 			documentation: [`backlog/archive/docs/${name}`],
 		});
-		await core.createTaskFromInput({ title: "Names the docs path", documentation: [`backlog/docs/${name}`] });
+		await legacyTaskWithDocs(core, { title: "Names the docs path", documentation: [`backlog/docs/${name}`] });
 		const tasksBefore = await snapshot(join(TEST_DIR, "backlog", "tasks"));
 
 		const restored = await backlog("doc", "restore", "doc-1");
@@ -279,15 +280,15 @@ describe("backlog doc delete", () => {
 		const archiveRelative = `backlog/archive/docs/guides/${name}`;
 		const docsRelative = `backlog/docs/guides/${name}`;
 		const core = new Core(TEST_DIR);
-		await core.createTaskFromInput({ title: "Archive path", documentation: [archiveRelative] });
-		await core.createTaskFromInput({ title: "Path before the archive", documentation: [docsRelative] });
-		await core.createTaskFromInput({ title: "With ./ and a fragment", documentation: [`./${docsRelative}#setup`] });
-		await core.createTaskFromInput({ title: "A URL", documentation: [`https://example.com/${docsRelative}`] });
-		await core.createTaskFromInput({ title: "An absolute path", documentation: [join(TEST_DIR, docsRelative)] });
-		await core.createTaskFromInput({ title: "A bare ID", documentation: ["doc-1"] });
-		await core.createTaskFromInput({ title: "Archived and naming it", documentation: [`./${archiveRelative}`] });
+		await legacyTaskWithDocs(core, { title: "Archive path", documentation: [archiveRelative] });
+		await legacyTaskWithDocs(core, { title: "Path before the archive", documentation: [docsRelative] });
+		await legacyTaskWithDocs(core, { title: "With ./ and a fragment", documentation: [`./${docsRelative}#setup`] });
+		await legacyTaskWithDocs(core, { title: "A URL", documentation: [`https://example.com/${docsRelative}`] });
+		await legacyTaskWithDocs(core, { title: "An absolute path", documentation: [join(TEST_DIR, docsRelative)] });
+		await legacyTaskWithDocs(core, { title: "A bare ID", documentation: ["doc-1"] });
+		await legacyTaskWithDocs(core, { title: "Archived and naming it", documentation: [`./${archiveRelative}`] });
 		expect((await backlog("task", "archive", "7")).exitCode).toBe(0);
-		await core.createTaskFromInput({ title: "A draft", status: "Draft", documentation: [docsRelative] });
+		await legacyTaskWithDocs(core, { title: "A draft", status: "Draft", documentation: [docsRelative] });
 		// Reading this draft fails, which must not hide the draft next to it.
 		await writeFile(
 			join(TEST_DIR, "backlog", "drafts", "draft-2 - Bad.md"),
@@ -301,7 +302,7 @@ describe("backlog doc delete", () => {
 
 		expect(deleted.exitCode).toBe(0);
 		expect(deleted.stdout).toBe(
-			"Deleted document doc-1\nStill listed as documentation by: TASK-1, TASK-2, TASK-3, TASK-7, DRAFT-1\n",
+			"Deleted document doc-1\nStill listed as documentation by: TASK-1, TASK-2, TASK-3, TASK-6, TASK-7, DRAFT-1\n",
 		);
 		// Delete changes no task file and no draft file.
 		expect(await snapshot(join(TEST_DIR, "backlog", "tasks"))).toEqual(tasksBefore);

@@ -943,7 +943,7 @@ function AppContent() {
         availableLabels={availableLabels}
         availableStatuses={isDraftMode ? ['Draft', ...statuses] : statuses}
         availableTasks={tasks}
-        decisions={docs.filter(doc => doc.type === "decision" && !doc.archived)}
+        documents={docs}
         onNavigateToTask={handleEditTask}
         availableMilestones={milestones}
         availablePriorities={config?.priorities}

@@ -43,6 +43,7 @@ describe("open modified task files in an editor", () => {
 		await Bun.write(join(root, "docs", "中文 文档.md"), "# 中文");
 		await Bun.write(join(outside, "secret.txt"), "outside project");
 		await symlink(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
+		await Bun.write(join(root, "docs", "guide.md"), "Local file");
 		await fs.saveTask({
 			id: "TASK-1",
 			title: "Reference preview",
@@ -51,6 +52,14 @@ describe("open modified task files in an editor", () => {
 			labels: [],
 			dependencies: [],
 			createdDate: "2026-11-10",
+			documentation: [
+				"docs/guide.md",
+				"docs/guide.md#usage",
+				"doc-1",
+				"missing-doc.md",
+				"../escape.md",
+				"escape/secret.txt",
+			],
 			modifiedFiles: [
 				"README.md",
 				"docs/中文 文档.md",
@@ -82,6 +91,19 @@ describe("open modified task files in an editor", () => {
 		expect(launch.mock.calls.at(-1)?.[2]).toEqual({ wait: false });
 		expect((await open("docs/中文 文档.md")).status).toBe(200);
 		expect(launch.mock.calls.at(-1)?.[0]).toBe(join(root, "docs", "中文 文档.md"));
+	});
+
+	it("opens attached local documents and marks unavailable links without opening them", async () => {
+		const detail = await (await fetch(`${base}/api/tasks/TASK-1`)).json();
+		expect(detail.documentLinks).toContainEqual({ value: "docs/guide.md", missing: false });
+		for (const value of ["missing-doc.md", "../escape.md", "escape/secret.txt"]) {
+			expect(detail.documentLinks).toContainEqual({ value, missing: true });
+		}
+		expect((await open("docs/guide.md")).status).toBe(200);
+		expect((await open("docs/guide.md#usage")).status).toBe(200);
+		expect(launch.mock.calls.at(-1)?.[0]).toBe(join(root, "docs", "guide.md"));
+		expect((await open("doc-1")).status).toBe(404);
+		expect((await open("../escape.md")).status).toBe(400);
 	});
 
 	it("does not expose unreferenced files or missing tasks", async () => {

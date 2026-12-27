@@ -44,7 +44,13 @@ import {
 import { normalizeAcceptanceCriterionText, normalizeChecklistText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { documentDecisionStatus, fromAnswer } from "../utils/document-decision.ts";
-import { documentIdKey, documentNotFoundMessage, findDocumentById, normalizeDocumentId } from "../utils/document-id.ts";
+import {
+	documentIdKey,
+	documentNotFoundMessage,
+	documentReferenceKey,
+	findDocumentById,
+	normalizeDocumentId,
+} from "../utils/document-id.ts";
 import { getDocumentSubPathFromRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
 import { documentTemplate } from "../utils/document-template.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
@@ -132,6 +138,7 @@ import {
 } from "./reorder.ts";
 import { SearchService } from "./search-service.ts";
 import { assertBatchCompletion, assertCompletion } from "./task-completion.ts";
+import { editAttachments, previewAttachments } from "./task-documents.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
 import {
 	BranchTaskLoader,
@@ -542,7 +549,7 @@ export const ARCHIVED_DOCUMENT_NOTICE = "This document is archived and read-only
 
 /**
  * Outcome of archiving, restoring or deleting a document. `listedAsDocumentationBy`
- * holds the IDs of the tasks and drafts whose `documentation` list names a path the file is no
+ * includes tasks and drafts with an explicit link to a deleted ID or a path the file is no
  * longer at: the path it left when it was archived or restored, and for a delete also the path it
  * had before it was archived. Core changes none of them, so every interface reports them and a
  * person can update them.
@@ -2237,8 +2244,7 @@ export class Core {
 		const normalizedLabels = normalizeStringList(input.labels) ?? [];
 		const normalizedAssignees = normalizeStringList(input.assignee) ?? [];
 		const normalizedDependencies = parseDelimitedStringList(input.dependencies) ?? [];
-		const normalizedReferences = normalizeStringList(input.references) ?? [];
-		const normalizedDocumentation = normalizeStringList(input.documentation) ?? [];
+		const attachments = await editAttachments(this, {}, input);
 		const normalizedModifiedFiles = normalizeStringList(input.modifiedFiles) ?? [];
 		const dueDate = normalizeDueDate(input.dueDate, "Due date");
 
@@ -2316,8 +2322,8 @@ export class Core {
 				assignee: resolvedAssignees,
 				labels: normalizedLabels,
 				dependencies: validDependencies,
-				references: normalizedReferences,
-				documentation: normalizedDocumentation,
+				references: attachments?.references ?? [],
+				documentation: attachments?.documentation ?? [],
 				modifiedFiles: normalizedModifiedFiles,
 				rawContent: input.rawContent ?? "",
 				createdDate,
@@ -2678,79 +2684,16 @@ export class Core {
 
 		await resolveDependencies();
 
-		const resolveReferences = (): void => {
-			let currentReferences = [...(task.references ?? [])];
-			if (input.references !== undefined) {
-				const sanitizedReferences = normalizeStringList(input.references) ?? [];
-				if (!stringArraysEqual(sanitizedReferences, currentReferences)) {
-					task.references = sanitizedReferences;
-					mutated = true;
-				}
-				currentReferences = sanitizedReferences;
-			}
-
-			const referencesToAdd = normalizeStringList(input.addReferences) ?? [];
-			if (referencesToAdd.length > 0) {
-				const refSet = new Set(currentReferences);
-				for (const ref of referencesToAdd) {
-					if (!refSet.has(ref)) {
-						currentReferences.push(ref);
-						refSet.add(ref);
-						mutated = true;
-					}
-				}
-				task.references = currentReferences;
-			}
-
-			const referencesToRemove = normalizeStringList(input.removeReferences) ?? [];
-			if (referencesToRemove.length > 0) {
-				const removalSet = new Set(referencesToRemove);
-				const filtered = currentReferences.filter((ref) => !removalSet.has(ref));
-				if (!stringArraysEqual(filtered, currentReferences)) {
-					task.references = filtered;
-					mutated = true;
-				}
-			}
-		};
-
-		resolveReferences();
-
-		const resolveDocumentation = (): void => {
-			let currentDocumentation = [...(task.documentation ?? [])];
-			if (input.documentation !== undefined) {
-				const sanitizedDocumentation = normalizeStringList(input.documentation) ?? [];
-				if (!stringArraysEqual(sanitizedDocumentation, currentDocumentation)) {
-					task.documentation = sanitizedDocumentation;
-					mutated = true;
-				}
-				currentDocumentation = sanitizedDocumentation;
-			}
-
-			const documentationToAdd = normalizeStringList(input.addDocumentation) ?? [];
-			if (documentationToAdd.length > 0) {
-				const docSet = new Set(currentDocumentation);
-				for (const doc of documentationToAdd) {
-					if (!docSet.has(doc)) {
-						currentDocumentation.push(doc);
-						docSet.add(doc);
-						mutated = true;
-					}
-				}
-				task.documentation = currentDocumentation;
-			}
-
-			const documentationToRemove = normalizeStringList(input.removeDocumentation) ?? [];
-			if (documentationToRemove.length > 0) {
-				const removalSet = new Set(documentationToRemove);
-				const filtered = currentDocumentation.filter((doc) => !removalSet.has(doc));
-				if (!stringArraysEqual(filtered, currentDocumentation)) {
-					task.documentation = filtered;
-					mutated = true;
-				}
-			}
-		};
-
-		resolveDocumentation();
+		let attachments: Pick<Task, "documentation" | "references"> | undefined;
+		if (input.attachmentRevision !== undefined) {
+			const preview = await previewAttachments(this, task);
+			if (preview.revision !== input.attachmentRevision) throw new RecordChangedError("Task", task.id);
+			if (preview.changed) attachments = preview.after;
+		} else attachments = await editAttachments(this, task, input);
+		if (attachments) {
+			Object.assign(task, attachments);
+			mutated = true;
+		}
 
 		const resolveModifiedFiles = (): void => {
 			if (input.modifiedFiles === undefined && !input.addModifiedFiles && !input.removeModifiedFiles) return;
@@ -5070,10 +5013,10 @@ export class Core {
 			const commitRemoval = await this.shouldAutoCommit(autoCommit);
 			const activeRecord = withoutArchivedFlag(record);
 			const activePath = this.fs.documentFilePath(activeRecord);
-			const listedAsDocumentationBy = await this.listRecordsDocumenting([
-				this.fs.documentProjectPath(record),
-				this.fs.documentProjectPath(activeRecord),
-			]);
+			const listedAsDocumentationBy = await this.listRecordsDocumenting(
+				[this.fs.documentProjectPath(record), this.fs.documentProjectPath(activeRecord)],
+				documentIdKey(record.id),
+			);
 
 			const removedPath = await this.fs.removeArchivedDocumentFile(record);
 
@@ -5106,22 +5049,23 @@ export class Core {
 		return record;
 	}
 
-	/**
-	 * The IDs of the records of this checkout whose `documentation` list names one of `projectPaths`:
-	 * tasks on the board, then archived tasks, then drafts. Nothing is changed. `documentation` holds
-	 * free text, so only an entry that is one of these paths counts; see `documentationEntryNamesFile`
-	 * for the exact rule.
-	 */
-	private async listRecordsDocumenting(projectPaths: readonly string[]): Promise<string[]> {
+	/** Moves only invalidate old paths. A permanent deletion also invalidates IDs in both fields. */
+	private async listRecordsDocumenting(projectPaths: readonly string[], deletedId?: string | null): Promise<string[]> {
 		// Drafts are read file by file: one damaged draft must not hide the drafts that name the file.
-		const [tasks, archivedTasks, drafts] = await Promise.all([
+		const [tasks, archivedTasks, drafts, archivedDrafts] = await Promise.all([
 			this.fs.listTasks(),
 			this.fs.listArchivedTasks(),
 			this.fs.listHealthyDrafts(),
+			this.fs.listHealthyDrafts({ archived: true }),
 		]);
-		const namesFile = (entry: string) => projectPaths.some((path) => documentationEntryNamesFile(entry, path));
-		const ids = [...tasks, ...archivedTasks, ...drafts]
-			.filter((record) => record.documentation?.some(namesFile))
+		const namesFile = (entry: string) =>
+			projectPaths.some((path) => documentationEntryNamesFile(entry.replaceAll("\\", "/"), path));
+		const ids = [...tasks, ...archivedTasks, ...drafts, ...archivedDrafts]
+			.filter((record) =>
+				[...(record.documentation ?? []), ...(record.references ?? [])].some(
+					(entry) => namesFile(entry) || (deletedId && documentReferenceKey(entry) === deletedId),
+				),
+			)
 			.map((record) => record.id);
 		return [...new Set(ids)];
 	}

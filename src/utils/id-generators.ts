@@ -1,8 +1,7 @@
 import { basename } from "node:path";
 import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import type { Core } from "../index.ts";
-import { decisionReferenceKey } from "./document-decision.ts";
-import { documentIdKey } from "./document-id.ts";
+import { documentIdKey, documentReferenceKey } from "./document-id.ts";
 import { extractIdFromFilename, generateNextId } from "./prefix-config.ts";
 
 /**
@@ -110,8 +109,8 @@ export async function generateNextDocId(core: Core): Promise<string> {
 	]);
 	for (const records of groups) {
 		for (const record of records) {
-			for (const ref of record.references ?? []) {
-				const key = decisionReferenceKey(ref);
+			for (const ref of [...(record.references ?? []), ...(record.documentation ?? [])]) {
+				const key = documentReferenceKey(ref);
 				if (key) referenced.add(key);
 			}
 		}

@@ -13,6 +13,14 @@ export function documentIdKey(id: string): string | null {
 	return entityIdKey(DOCUMENT_PREFIX, id);
 }
 
+/** Only complete document IDs qualify, never task numbers or filenames containing an ID. */
+export function documentReferenceKey(value: string) {
+	const target = value.trim();
+	const match = /^(?:#?(doc-\d+)|\/documentation\/((?:doc-)?\d+)(?:\/[^/?#]+)?)(?:#.*)?$/i.exec(target);
+	const id = match?.[1] ?? match?.[2];
+	return id ? documentIdKey(id) : null;
+}
+
 export function documentIdsEqual(left: string, right: string): boolean {
 	return entityIdsEqual(DOCUMENT_PREFIX, left, right);
 }

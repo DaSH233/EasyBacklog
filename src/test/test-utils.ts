@@ -204,6 +204,19 @@ export async function retry<T>(fn: () => Promise<T>, maxAttempts = 3, delay = 10
 	throw lastError || new Error("Retry failed");
 }
 
+/** Simulate a task saved before document paths were normalized on write. */
+export async function legacyTaskWithDocs(
+	core: Core,
+	input: { title: string; status?: string; documentation: string[]; references?: string[] },
+) {
+	const { documentation, references, ...fields } = input;
+	const result = await core.createTaskFromInput(fields, false);
+	Object.assign(result.task, { documentation, references });
+	if (result.task.status === "Draft") await core.filesystem.saveDraft(result.task);
+	else await core.filesystem.saveTask(result.task);
+	return result;
+}
+
 /** Move a task file into the archive folder directly, for a test that has a FileSystem but no Core. */
 export async function archiveTaskFile(filesystem: FileSystem, taskId: string): Promise<boolean> {
 	const task = await filesystem.loadTask(taskId);
