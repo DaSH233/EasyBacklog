@@ -1,8 +1,7 @@
 name: Groma architecture
 
-# Publishes EasyBacklog's groma.md architecture map to GitHub Pages, with a before/after comparison for
-# every open pull request, and keeps one comment on each pull request linking to its comparison.
-# The same setup as the groma.md repository's own architecture workflow, on the released Action.
+# Manual only. Publishing the map to GitHub Pages also posts comparison links
+# on included pull requests. Local Groma analysis runs independently.
 #
 #   /architecture/auto/          the current map of main
 #   /comparison/pr-<n>/auto/     what pull request <n> changes in the architecture
@@ -10,11 +9,6 @@ name: Groma architecture
 # Needs Settings -> Pages -> Source: GitHub Actions.
 
 on:
-  push:
-    branches: [main]
-  # Runs main's copy of this workflow. Pull request code is only read, never executed.
-  pull_request_target:
-    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
     inputs:
       pull-request:
