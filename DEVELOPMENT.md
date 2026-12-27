@@ -262,7 +262,8 @@ easybacklog/
 
 ## Release
 
-CI runs only on manual dispatch. Pushes and pull requests skip CI. It runs tests on
+CI runs on pull requests and manual dispatch. A push alone skips CI, while
+pushing new commits to an open pull request triggers its checks. CI tests run on
 Linux, Windows and macOS Intel. The shared `.github/workflows/binaries.yml`
 builds and smoke-tests the CLI, browser and MCP on Linux and Windows (x64 and
 ARM64) and macOS Intel. Release previews and formal releases also run the same

@@ -60,7 +60,7 @@ it("keeps macOS ARM64 out of routine CI and requires all six builds for previews
 	const ci = load("ci");
 	const release = load("release");
 	const matrix = load("binaries");
-	expect(Object.keys(ci.on)).toEqual(["workflow_dispatch"]);
+	expect(ci.on).toEqual({ pull_request: null, workflow_dispatch: null });
 	expect(ci.jobs.test.strategy.matrix.include.map(({ os }: { os: string }) => os)).toEqual([
 		"ubuntu-latest",
 		"macos-26-intel",
