@@ -119,7 +119,7 @@ are found, the commit will be blocked until fixed.
 
 ### Releases
 
-1. Merge the reviewed changes after required CI checks pass.
+1. After merging the reviewed changes, run `gh workflow run ci.yml -R DaSH233/EasyBacklog --ref main` and wait for CI to pass on the exact commit to release.
 2. Verify the approved commit matches `origin/main`. Run the GitHub Release workflow with `gh workflow run release.yml -R DaSH233/EasyBacklog --ref main -f tag=vMAJOR.MINOR.PATCH` using a new version. The default is a preview. Review the six binaries, SHA-256 checksums and Chinese notes.
 3. Only for an authorized release, add `-f publish=true` and monitor the workflow through GitHub asset upload and version sync. npm publishing is paused.
 

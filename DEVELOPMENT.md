@@ -262,14 +262,14 @@ easybacklog/
 
 ## Release
 
-CI runs on pushes to `main`, pull requests and manual dispatch. It runs tests on
+CI runs only on manual dispatch. Pushes and pull requests skip CI. It runs tests on
 Linux, Windows and macOS Intel. The shared `.github/workflows/binaries.yml`
 builds and smoke-tests the CLI, browser and MCP on Linux and Windows (x64 and
 ARM64) and macOS Intel. Release previews and formal releases also run the same
 checks on macOS ARM64. Only those runs assemble all six binaries and verify
 `SHA256SUMS`.
 
-1. Check the [CI run](https://github.com/DaSH233/EasyBacklog/actions/workflows/ci.yml) for the merged commit. If no automatic run appears, dispatch CI on `main` and check the Actions response.
+1. Run `gh workflow run ci.yml -R DaSH233/EasyBacklog --ref main` and verify the [CI run](https://github.com/DaSH233/EasyBacklog/actions/workflows/ci.yml) succeeds for the exact commit to release. If `main` changes, run CI again for its new tip.
 2. On [GitHub Release](https://github.com/DaSH233/EasyBacklog/actions/workflows/release.yml), select `main`, enter a new stable `vMAJOR.MINOR.PATCH` and leave `publish` unchecked. Review the `github-release-preview` artifact and Chinese notes. The first release uses the project overview. Subsequent notes use first-parent changes since the last stable tag.
 3. Only when authorized to publish, rerun the workflow with the same tag and `publish` checked. The publishing job requires the exact current tip of `main`, successful CI for that SHA, and a fresh tag. The GitHub Release creates the tag at the tested commit. It includes all six binaries and `SHA256SUMS`.
 4. Verify the published assets and version sync on `main`. If sync fails, check the Release before attempting any recovery. Never move an existing release tag.

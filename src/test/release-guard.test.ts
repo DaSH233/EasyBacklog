@@ -60,8 +60,7 @@ it("keeps macOS ARM64 out of routine CI and requires all six builds for previews
 	const ci = load("ci");
 	const release = load("release");
 	const matrix = load("binaries");
-	expect(ci.on.push.branches).toEqual(["main"]);
-	expect(ci.on).toHaveProperty("workflow_dispatch");
+	expect(Object.keys(ci.on)).toEqual(["workflow_dispatch"]);
 	expect(ci.jobs.test.strategy.matrix.include.map(({ os }: { os: string }) => os)).toEqual([
 		"ubuntu-latest",
 		"macos-26-intel",
@@ -96,7 +95,13 @@ it("keeps macOS ARM64 out of routine CI and requires all six builds for previews
 	expect(JSON.stringify(release.jobs.publish.steps)).toContain("check-ci");
 });
 it("rejects stale, missing or failed CI and invalid tags", () => {
-	const run = { event: "push", head_branch: "main", head_sha: sha, status: "completed", conclusion: "success" };
+	const run = {
+		event: "workflow_dispatch",
+		head_branch: "main",
+		head_sha: sha,
+		status: "completed",
+		conclusion: "success",
+	};
 	checkCI({ workflow_runs: [run] }, sha);
 	for (const delta of [
 		{ head_sha: "other" },
