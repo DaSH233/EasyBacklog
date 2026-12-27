@@ -96,12 +96,21 @@ are found, the commit will be blocked until fixed.
 
 ## Git Workflow
 
+### Repository boundaries
+
+- Work and commit only in the EasyBacklog checkout whose `origin` is `github.com/DaSH233/EasyBacklog`. Use `origin` explicitly for all pushes, including branch cleanup. Keep `remote.pushDefault` set to `origin` and the GitHub CLI default set to `DaSH233/EasyBacklog`.
+- Use `upstream` (`MrLesk/Backlog.md`) only to fetch and compare upstream changes. Keep its push URL set to `disabled://upstream`. Never write to that repository, including through another remote, a direct URL, GitHub CLI or the API.
+- Before committing, pushing or releasing, check the working tree with `git rev-parse --show-toplevel` and inspect `git remote -v` and `git remote get-url --push --all origin`. Every `origin` URL must point to `DaSH233/EasyBacklog`. Stop and report any conflicting or ambiguous target before writing.
+- Explicitly target `DaSH233/EasyBacklog` for GitHub writes, including PRs, issues, workflow runs, tags and releases. Use `-R DaSH233/EasyBacklog` where supported or the explicit repository API path.
+
+### Commits and branches
+
 - **Branching**: Use feature branches when working on tasks (e.g. `tasks/back-123-feature-name`)
 - **Committing**: Use the following format: `BACK-123 - Title of the task`
 - **Commit links**: After each task-related commit, append its full commit URL to every corresponding task with `bun run cli task edit <id> --add-ref <url>`. Use the repository's actual remote URL and final commit SHA; preserve existing references and avoid duplicates. This task-metadata update is explicitly authorized even when automatic task management is disabled.
 - **Recording links**: Record links after the implementation commit exists, then include the task-record changes in a subsequent commit when committing is authorized. Do not amend an implementation commit just to add its own URL: amending changes its SHA. A commit that only records these links does not need a link to itself. If the commit is not pushed, report that its remote link will become available after pushing.
-- **Automatic merge and push**: When the user requests a commit, complete the authorized changes and required checks, record task commit links as described above, then merge the work into `main` and push it without waiting for another request. Fetch the latest remote state first. Preserve independent commits; prefer a fast-forward merge when possible, and do not squash, rewrite history, or force-push unless explicitly requested. If already on `main`, push the completed commits directly. A request to edit files alone does not authorize committing; an explicit request to stop before merging or pushing takes precedence.
-- **Merged branch cleanup**: After confirming the pushed remote `main` contains all commits from the working branch, delete that task's merged local and remote branches without another request. Preserve `main`, unrelated branches, and any branch with unmerged commits or an active worktree. Report any branch that cannot safely be removed.
+- **Automatic merge and push**: When the user requests a commit, complete the authorized changes and required checks, record task commit links as described above, then run `git fetch origin`, integrate the work into an up-to-date `main` and run `git push origin main` without waiting for another request. Preserve independent commits and prefer a fast-forward merge. Do not squash, rewrite history, or force-push unless explicitly requested. A request to edit files alone does not authorize committing. An explicit request to stop before merging or pushing takes precedence.
+- **Merged branch cleanup**: After confirming `origin/main` contains all commits from the working branch, delete that task's merged branches locally and on `origin` without another request. Preserve `main`, unrelated branches, and any branch with unmerged commits or an active worktree. Report any branch that cannot safely be removed.
 - **Local configuration**: Leave `.codex/config.toml` untouched and exclude it from staging and commits unless the user explicitly authorizes changing this file. Stage only files belonging to the authorized work; preserve unrelated workspace changes throughout committing, merging, pushing, and cleanup.
 - **Historical links**: Bind commits only when task IDs or reviewed changes establish the relationship. A shared implementation commit may belong to several tasks. Do not create tasks or guess associations solely to attach a commit; report commits without a matching task. Adding references alone does not reopen tasks or change their assignees or acceptance criteria.
 - **Changed files**: Record actual local file changes in `modified_files`, without duplicating those paths in `references`. Keep external URLs and other context in references; when a planned file reference becomes a modified file, remove the duplicate reference through the CLI.
@@ -111,8 +120,8 @@ are found, the commit will be blocked until fixed.
 ### Releases
 
 1. Merge the reviewed changes after required CI checks pass.
-2. Run the GitHub Release workflow on `main` with a new `vMAJOR.MINOR.PATCH` tag. Leave `publish` unchecked for a preview. Review the six binaries, SHA-256 checksums and Chinese notes.
-3. Only for an authorized release, select `publish` and monitor the workflow through GitHub asset upload and version sync. npm publishing is paused.
+2. Verify the approved commit matches `origin/main`. Run the GitHub Release workflow with `gh workflow run release.yml -R DaSH233/EasyBacklog --ref main -f tag=vMAJOR.MINOR.PATCH` using a new version. The default is a preview. Review the six binaries, SHA-256 checksums and Chinese notes.
+3. Only for an authorized release, add `-f publish=true` and monitor the workflow through GitHub asset upload and version sync. npm publishing is paused.
 
 Do not manually bump the root `package.json` version or start a release with a raw tag push.
 
