@@ -24,7 +24,7 @@ jobs:
           - os: ubuntu-latest
             test_profile: full
             test_workers: 2
-          - os: macos-latest
+          - os: macos-26-intel
             test_profile: platform
             test_workers: 4
           - os: windows-latest

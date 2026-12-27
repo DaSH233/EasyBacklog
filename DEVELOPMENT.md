@@ -262,10 +262,12 @@ easybacklog/
 
 ## Release
 
-CI runs on pushes to `main`, pull requests and manual dispatch. Both CI and
-GitHub Release call `.github/workflows/binaries.yml`. Each of the six native
-runners builds a standalone executable and runs the CLI, browser and MCP smoke
-checks. A Linux job assembles the binaries and verifies `SHA256SUMS`.
+CI runs on pushes to `main`, pull requests and manual dispatch. It runs tests on
+Linux, Windows and macOS Intel. The shared `.github/workflows/binaries.yml`
+builds and smoke-tests the CLI, browser and MCP on Linux and Windows (x64 and
+ARM64) and macOS Intel. Release previews and formal releases also run the same
+checks on macOS ARM64. Only those runs assemble all six binaries and verify
+`SHA256SUMS`.
 
 1. Check the [CI run](https://github.com/DaSH233/EasyBacklog/actions/workflows/ci.yml) for the merged commit. If no automatic run appears, dispatch CI on `main` and check the Actions response.
 2. On [GitHub Release](https://github.com/DaSH233/EasyBacklog/actions/workflows/release.yml), select `main`, enter a new stable `vMAJOR.MINOR.PATCH` and leave `publish` unchecked. Review the `github-release-preview` artifact and Chinese notes. The first release uses the project overview. Subsequent notes use first-parent changes since the last stable tag.

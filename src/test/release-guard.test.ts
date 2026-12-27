@@ -52,7 +52,7 @@ it("requires all platform packages from the prepared source", async () => {
 	);
 	await expect(checkPlatforms(() => result({ version }), version, sha)).rejects.toThrow();
 });
-it("only publishes GitHub assets from an explicit main dispatch after six native builds", () => {
+it("keeps macOS ARM64 out of routine CI and requires all six builds for previews and releases", () => {
 	const load = (name: string) =>
 		parse(readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8"), {
 			maxAliasCount: 500,
@@ -62,21 +62,35 @@ it("only publishes GitHub assets from an explicit main dispatch after six native
 	const matrix = load("binaries");
 	expect(ci.on.push.branches).toEqual(["main"]);
 	expect(ci.on).toHaveProperty("workflow_dispatch");
+	expect(ci.jobs.test.strategy.matrix.include.map(({ os }: { os: string }) => os)).toEqual([
+		"ubuntu-latest",
+		"macos-26-intel",
+		"windows-latest",
+	]);
+	expect(ci.jobs["build-test"].with?.tag).toBeUndefined();
+	expect(matrix.on.workflow_call.inputs.tag.default).toBe("");
 	expect(Object.keys(release.on)).toEqual(["workflow_dispatch"]);
+	expect(release.on.workflow_dispatch.inputs.tag.required).toBe(true);
+	expect(release.jobs.binaries.with.tag).toMatch(/^\$\{\{\s*inputs\.tag\s*\}\}$/);
 	expect(release.on.workflow_dispatch.inputs.publish.default).toBe(false);
 	expect(release.jobs.publish.if).toContain("inputs.publish == true");
 	expect(release.jobs.publish.if).toContain("refs/heads/main");
 	expect(release.jobs.publish.needs).toBe("binaries");
 	expect(release.jobs.binaries.uses).toBe(ci.jobs["build-test"].uses);
-	expect(matrix.jobs.verify.needs).toBe("build");
-	expect(matrix.jobs.build.strategy.matrix.include.map(({ target }: { target: string }) => target)).toEqual([
-		"bun-linux-x64",
-		"bun-linux-arm64",
-		"bun-darwin-x64",
-		"bun-darwin-arm64",
-		"bun-windows-x64",
-		"bun-windows-arm64",
+	expect(matrix.jobs.build.strategy.matrix.include).toEqual([
+		{ os: "ubuntu-latest", target: "bun-linux-x64" },
+		{ os: "ubuntu-24.04-arm", target: "bun-linux-arm64" },
+		{ os: "macos-26-intel", target: "bun-darwin-x64" },
+		{ os: "windows-latest", target: "bun-windows-x64" },
+		{ os: "windows-11-arm", target: "bun-windows-arm64" },
 	]);
+	const arm = matrix.jobs["build-macos-arm64"];
+	expect(arm.if).toBe("inputs.tag != ''");
+	expect(arm.strategy.matrix.include).toEqual([{ os: "macos-latest", target: "bun-darwin-arm64" }]);
+	expect(arm.env).toEqual(matrix.jobs.build.env);
+	expect(arm.steps).toEqual(matrix.jobs.build.steps);
+	expect(matrix.jobs.verify.if).toBe(arm.if);
+	expect(matrix.jobs.verify.needs).toEqual(["build", "build-macos-arm64"]);
 	expect(JSON.stringify(matrix.jobs.build.steps)).toContain("smoke-compiled-build.ts");
 	expect(JSON.stringify([ci, release, matrix])).not.toMatch(/npm publish|id-token|--force-with-lease/);
 	expect(JSON.stringify(release.jobs.publish.steps)).toContain("check-ci");
