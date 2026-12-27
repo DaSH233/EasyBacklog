@@ -1,4 +1,4 @@
-import type { AcceptanceCriterion, Document, Task } from "../types/index.ts";
+import type { AcceptanceCriterion, Decision, Document, Task } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { documentDecisionStatus } from "../utils/document-decision.ts";
 import { stringifyFrontmatter } from "./frontmatter.ts";
@@ -6,8 +6,11 @@ import { parseMarkdown } from "./parser.ts";
 import {
 	AcceptanceCriteriaManager,
 	CommentsManager,
+	DECISION_SECTION_KEYS,
 	DefinitionOfDoneManager,
+	getDecisionSections,
 	getStructuredSections,
+	updateDecisionSections,
 	updateStructuredSections,
 } from "./structured-sections.ts";
 import { writeTaskQuestions } from "./task-questions.ts";
@@ -66,6 +69,7 @@ export function serializeTask(task: Task, originalContent = ""): string {
 		milestone: task.milestone || undefined,
 		dependencies: task.dependencies,
 		references: task.references?.length ? task.references : undefined,
+		decisions: task.decisions?.length ? task.decisions : undefined,
 		documentation: task.documentation?.length ? task.documentation : undefined,
 		modified_files: task.modifiedFiles?.length ? task.modifiedFiles : undefined,
 		parent_task_id: task.parentTaskId || undefined,
@@ -129,6 +133,40 @@ export function serializeTask(task: Task, originalContent = ""): string {
 	const serialized = stringifyFrontmatter(contentBody, frontmatter, originalContent);
 	// Ensure there's a blank line between frontmatter and content
 	return serialized.replace(/^(---\n(?:.*\n)*?---)\n(?!$)/, "$1\n\n");
+}
+
+export function decisionBody(markdown: string) {
+	return markdown.replace(/^\uFEFF?---(?!-)[^\n]*\n[\s\S]*?\r?\n---[^\r\n]*(?:\r?\n|$)/, "");
+}
+
+export function serializeDecision(record: Decision, original = "", migrating = false) {
+	const source = record.sourceQuestion;
+	// Preserve whitespace outside managed sections and any source reference owned by a newer client.
+	const rawContent = original && !migrating ? decisionBody(original) : record.rawContent;
+	const meta = {
+		id: record.id,
+		title: record.title,
+		date: record.date,
+		status: record.status,
+		updated_date: record.updatedDate,
+		...(source && {
+			source_question: `${source.taskId}#q${source.index}`,
+			source_question_date: source.askedAt || undefined,
+		}),
+		superseded_by: record.supersededBy,
+		legacy_document: record.legacyId,
+		legacy_document_path: record.legacyPath,
+		...(migrating && { type: undefined, decision_status: undefined, created_date: undefined }),
+	};
+	const current = getDecisionSections(rawContent);
+	const updates: Partial<Record<(typeof DECISION_SECTION_KEYS)[number], string>> = {};
+	for (const field of DECISION_SECTION_KEYS) {
+		const value = record[field];
+		if (value !== undefined && (value !== (current[field] ?? "") || (!original && !record.rawContent)))
+			updates[field] = value;
+	}
+	const body = updateDecisionSections(rawContent, updates, (original || rawContent).includes("\r\n") ? "\r\n" : "\n");
+	return stringifyFrontmatter(body, meta, original);
 }
 
 export function serializeDocument(document: Document, originalContent = ""): string {

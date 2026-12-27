@@ -1813,6 +1813,7 @@ export function generateDetailContent(
 	bodyContent.push("");
 
 	const attachments = displayAttachments(task);
+	if (task.decisions?.length) bodyContent.push(formatHeading("Decisions", 2), task.decisions.join(", "));
 	if (attachments.references?.length) {
 		bodyContent.push(formatHeading("References", 2));
 		const formattedRefs = attachments.references.map((ref) => {

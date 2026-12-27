@@ -48,6 +48,7 @@ export type TaskCreateArgs = {
 	dependencies?: string[];
 	references?: string[];
 	documentation?: string[];
+	decisions?: string[];
 	modifiedFiles?: string[];
 	finalSummary?: string;
 };
@@ -158,6 +159,7 @@ export class TaskHandlers {
 				dependencies: args.dependencies,
 				references: args.references,
 				documentation: args.documentation,
+				decisions: args.decisions,
 				modifiedFiles: args.modifiedFiles,
 				parentTaskId: args.parentTaskId,
 				finalSummary: args.finalSummary,

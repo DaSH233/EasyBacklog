@@ -1,3 +1,4 @@
+import { decisionKey, decisionPath } from "../../utils/decision-id";
 import { useState } from "react";
 import type { Document } from "../../types";
 import { documentReferenceKey } from "../../utils/document-id";
@@ -8,6 +9,7 @@ import { DecisionStatusBadge } from "./DecisionStatusBadge";
 
 type Props = {
 	entries: DocumentLink[];
+	decisionMode?: boolean;
 	documents: Document[];
 	taskId?: string;
 	readOnly: boolean;
@@ -19,24 +21,34 @@ type Props = {
 const anchor = "min-w-0 break-words text-left text-sm font-medium text-blue-600 hover:underline dark:text-blue-400";
 const muted = "text-xs text-gray-500 dark:text-gray-400";
 
-export default function TaskDocuments({ entries, documents, taskId, readOnly, disabled, resolve, onChange }: Props) {
+export default function TaskDocuments({
+	decisionMode = false,
+	entries,
+	documents,
+	taskId,
+	readOnly,
+	disabled,
+	resolve,
+	onChange,
+}: Props) {
 	const { t } = useTranslation();
 	const [adding, setAdding] = useState(false);
 	const [query, setQuery] = useState("");
 	const [error, setError] = useState("");
+	const lookup = decisionMode ? decisionKey : documentReferenceKey;
 	const attached = new Map(entries.map((entry) => [attachmentValue(entry), entry]));
 	const text = query.trim();
 	const choices = !adding
 		? []
 		: documents.filter((doc) => {
-				const key = documentReferenceKey(doc.id);
+				const key = lookup(doc.id);
 				return (
 					key &&
 					!doc.archived &&
 					!attached.has(key) &&
 					resolve(key).document &&
 					(!text ||
-						documentReferenceKey(text) === key ||
+						lookup(text) === key ||
 						[doc.title, doc.id, ...(doc.tags ?? [])].join(" ").toLowerCase().includes(text.toLowerCase()))
 				);
 			});
@@ -49,6 +61,8 @@ export default function TaskDocuments({ entries, documents, taskId, readOnly, di
 		if (disabled || !value) return;
 		const link = resolve(value);
 		const key = attachmentValue(link);
+		if (decisionMode && link.document?.type !== "decision") return setError(t("Choose a decision"));
+		if (!decisionMode && link.document?.type === "decision") return setError(t("Choose a document"));
 		if (link.ambiguous) return setError(t("Ambiguous document"));
 		if (attached.has(key)) return setError(t("Already attached"));
 		if (link.missing || link.document?.archived) return setError(t("Document unavailable"));
@@ -61,7 +75,9 @@ export default function TaskDocuments({ entries, documents, taskId, readOnly, di
 	return (
 		<section className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
 			<div className="flex items-center justify-between gap-3">
-				<h3 className="text-sm font-semibold tracking-tight text-gray-900 dark:text-gray-100">{t("Documentation")}</h3>
+				<h3 className="text-sm font-semibold tracking-tight text-gray-900 dark:text-gray-100">
+					{t(decisionMode ? "Decisions" : "Documentation")}
+				</h3>
 				{!readOnly && (
 					<button
 						type="button"
@@ -70,7 +86,7 @@ export default function TaskDocuments({ entries, documents, taskId, readOnly, di
 						onClick={toggle}
 						className="rounded-md px-2 py-1 text-sm font-medium text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-400 dark:hover:bg-gray-700"
 					>
-						{adding ? t("Cancel") : "+ " + t("Add document")}
+						{adding ? t("Cancel") : "+ " + t(decisionMode ? "Add decision" : "Add document")}
 					</button>
 				)}
 			</div>
@@ -79,16 +95,17 @@ export default function TaskDocuments({ entries, documents, taskId, readOnly, di
 					className="mt-3"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (documentReferenceKey(text) || /[./\\:]/.test(text) || !choices.length) return attach(text);
+						if (lookup(text) || (!decisionMode && (/[./\\:]/.test(text) || !choices.length))) return attach(text);
 						const matches = choices.filter((doc) => doc.title.toLowerCase() === text.toLowerCase());
-						if (matches.length !== 1 || !matches[0]) return setError(t("Choose a document"));
+						if (matches.length !== 1 || !matches[0])
+							return setError(t(decisionMode ? "Choose a decision" : "Choose a document"));
 						attach(matches[0].id);
 					}}
 				>
 					<div className="flex gap-2">
 						<input
-							aria-label={t("Search documents")}
-							placeholder={t("Search documents, enter a URL or project path")}
+							aria-label={t(decisionMode ? "Search decisions" : "Search documents")}
+							placeholder={t(decisionMode ? "Search decisions" : "Search documents, enter a URL or project path")}
 							value={query}
 							onChange={(event) => {
 								setQuery(event.target.value);
@@ -142,12 +159,20 @@ export default function TaskDocuments({ entries, documents, taskId, readOnly, di
 										<>
 											<span className="break-all">{link.value}</span>
 											<span className="text-xs text-amber-700 dark:text-amber-400">
-												{t(link.ambiguous ? "Ambiguous document" : "Broken link")}
+												{t(
+													link.ambiguous ? (decisionMode ? "Ambiguous decision" : "Ambiguous document") : "Broken link",
+												)}
 											</span>
 										</>
 									) : doc && link.key ? (
 										<>
-											<a className={anchor} href={"/documentation/" + link.key + (link.fragment ?? "")}>
+											<a
+												className={anchor}
+												href={
+													(doc.type === "decision" ? decisionPath(link.key) : "/documentation/" + link.key) +
+													(link.fragment ?? "")
+												}
+											>
 												{doc.title}
 											</a>
 											<span className={muted}>
@@ -184,8 +209,8 @@ export default function TaskDocuments({ entries, documents, taskId, readOnly, di
 								{!readOnly && (
 									<button
 										type="button"
-										aria-label={t("Detach document") + " " + value}
-										title={t("Detach document")}
+										aria-label={t(decisionMode ? "Detach decision" : "Detach document") + " " + value}
+										title={t(decisionMode ? "Detach decision" : "Detach document")}
 										className="shrink-0 rounded px-2 text-lg text-gray-500 hover:text-red-500"
 										disabled={disabled}
 										onClick={() => {

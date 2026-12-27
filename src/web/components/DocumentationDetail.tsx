@@ -122,7 +122,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const decisionStatus = docType === 'decision' ? selectedStatus ?? currentDocument?.decisionStatus ?? 'proposed' : undefined;
     const replacement = decisionStatus === 'superseded' ? selectedReplacement ?? currentDocument?.supersededBy ?? '' : '';
     const replacementChanged = replacement !== (currentDocument?.supersededBy ?? '');
-    const decisions = docs.filter(d => d.type === 'decision' && !d.archived && documentIdKey(d.id) !== routeIdentity);
+    const decisions = docs.filter(d => d.type === 'decision' && documentIdKey(d.id) && !d.archived && documentIdKey(d.id) !== routeIdentity);
     const target = replacement && decisions.find(d => documentIdKey(d.id) === documentIdKey(replacement));
     const replaced = decisionStatus && routeIdentity ? decisions.filter(d => d.supersededBy && documentIdKey(d.supersededBy) === routeIdentity) : [];
     const statusChanged = decisionStatus !== currentDocument?.decisionStatus;
@@ -183,6 +183,10 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             setDocPath('');
             leavingAfterSave.current = false;
         }
+        if (newDecision) {
+            navigate("/decisions/new", { replace: true });
+            return;
+        }
         if (isNewDocument) {
             setEditRequested(true);
             setIsLoading(false);
@@ -201,7 +205,12 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         let cancelled = false;
         setIsLoading(true);
         void apiClient.fetchDoc(routeIdentity).then(record => {
-            if (!cancelled) applyDocument(record);
+            if (cancelled) return;
+            if (record.type === "decision" && !(searchParams.get("legacy") === "edit" && /^doc-/i.test(record.id))) {
+                navigate("/decisions/" + encodeURIComponent(record.id) + window.location.search + window.location.hash, { replace: true });
+                return;
+            }
+            applyDocument(record);
         }).catch(err => {
             if (cancelled) return;
             setError(err instanceof Error ? err : new Error("Failed to load document"));
@@ -275,7 +284,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             rememberContentViewMode("document", saved.id, "preview");
             setSavedDocument({ id: saved.id, title: saved.title });
             const documentId = saved.id.replace('doc-', '');
-            navigate(`/documentation/${documentId}/${sanitizeUrlTitle(saved.title)}`);
+            navigate(saved.type === "decision" ? `/decisions/${saved.id}` : `/documentation/${documentId}/${sanitizeUrlTitle(saved.title)}`);
             void onRefreshData().catch(err => console.error("Failed to refresh the document list", err));
         } catch (err) {
             if (session.current !== request) return;
@@ -355,7 +364,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                                             <select aria-label={t("Document type")} value={docType}
                                                 onChange={(event) => changeType(event.target.value as DocumentType)}
                                                 className="rounded border border-gray-300 bg-white px-2 py-1.5 dark:border-gray-600 dark:bg-gray-800">
-                                                {DOCUMENT_TYPE_VALUES.map(type => <option key={type} value={type}>{t(documentTypeLabels[type])}</option>)}
+                                                {DOCUMENT_TYPE_VALUES.filter(type => type !== "decision" || currentDocument?.type === "decision").map(type => <option key={type} value={type}>{t(documentTypeLabels[type])}</option>)}
                                             </select>
                                             {decisionStatus && (
                                                 <select aria-label={t("Decision status")} value={decisionStatus}

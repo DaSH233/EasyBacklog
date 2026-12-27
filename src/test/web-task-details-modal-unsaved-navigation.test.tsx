@@ -191,7 +191,7 @@ describe("Task details modal navigation with unsaved edits", () => {
 			onSubmit,
 			documents: [
 				{
-					id: "doc-1",
+					id: "decision-1",
 					type: "decision",
 					title: "Use UTC",
 					rawContent: "",
@@ -201,12 +201,12 @@ describe("Task details modal navigation with unsaved edits", () => {
 			],
 		});
 		await typeInto(container.querySelector<HTMLInputElement>('input[placeholder="Enter task title"]')!, "Export dates");
-		await click(Array.from(container.querySelectorAll("button")).find(b=>b.textContent?.includes("Add document"))!);
-		await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Search documents"]')!,"UTC");
+		await click(Array.from(container.querySelectorAll("button")).find(b=>b.textContent?.includes("Add decision"))!);
+		await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Search decisions"]')!,"UTC");
 		await click(Array.from(container.querySelectorAll("button")).find(b=>b.textContent?.includes("Use UTC"))!);
-		expect(container.querySelector('a[href="/documentation/doc-1"]')?.textContent).toBe("Use UTC");
+		expect(container.querySelector('a[href="/decisions/decision-1"]')?.textContent).toBe("Use UTC");
 		await click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Create")!);
-		expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ title: "Export dates", documentation: ["doc-1"] });
+		expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ title: "Export dates", decisions: ["decision-1"] });
 	});
 
 	it("detaches all aliases of a document without dropping other legacy documents or issue links", async () => {
@@ -289,7 +289,7 @@ describe("Task details modal navigation with unsaved edits", () => {
 				decision: "UTC",
 				expectedRevision: "r1",
 			});
-			expect(container.querySelector('a[href="/documentation/doc-5"]')).toBeTruthy();
+			expect(container.querySelector('a[href="/decisions/doc-5"]')).toBeTruthy();
 			expect(button("Create decision from answer")).toBeUndefined();
 		} finally {
 			promote.mockRestore();

@@ -1,5 +1,6 @@
 import type {
 	ChecklistItemNumbers,
+	Decision,
 	Document,
 	Milestone,
 	ParsedMarkdown,
@@ -12,6 +13,7 @@ import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getRecordRevision } from "../utils/record-revision.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
+import { getDecisionSections } from "./structured-sections.ts";
 import { taskWithDetails } from "./task-body.ts";
 import { readTaskQuestions } from "./task-questions.ts";
 
@@ -162,6 +164,7 @@ export function parseTask(content: string, options: { deferBody?: boolean } = {}
 		milestone: frontmatter.milestone ? String(frontmatter.milestone) : undefined,
 		dependencies: Array.isArray(dependencies) ? dependencies.map(String) : [],
 		references: Array.isArray(frontmatter.references) ? frontmatter.references.map(String) : [],
+		decisions: Array.isArray(frontmatter.decisions) ? frontmatter.decisions.map(String) : [],
 		documentation: Array.isArray(frontmatter.documentation) ? frontmatter.documentation.map(String) : [],
 		modifiedFiles: Array.isArray(frontmatter.modified_files) ? frontmatter.modified_files.map(String) : [],
 		rawContent,
@@ -174,6 +177,38 @@ export function parseTask(content: string, options: { deferBody?: boolean } = {}
 		onStatusChange: frontmatter.onStatusChange ? String(frontmatter.onStatusChange) : undefined,
 	};
 	return options.deferBody ? summary : taskWithDetails(summary);
+}
+
+export function parseDecision(content: string): Decision {
+	const { frontmatter: f, content: rawContent } = parseMarkdown(content, [
+		"date",
+		"updated_date",
+		"source_question_date",
+	]);
+	const date = normalizeDate(f.date);
+	const status = documentDecisionStatus("decision", f.status) ?? "proposed";
+	const sections = getDecisionSections(rawContent);
+	return {
+		id: String(f.id ?? ""),
+		title: String(f.title ?? ""),
+		date,
+		status,
+		createdDate: date,
+		decisionStatus: status,
+		type: "decision",
+		updatedDate: f.updated_date ? normalizeDate(f.updated_date) : undefined,
+		sourceQuestion: parseDecisionSource(f.source_question, f.source_question_date ?? ""),
+		supersededBy: typeof f.superseded_by === "string" ? f.superseded_by : undefined,
+		legacyId: typeof f.legacy_document === "string" ? f.legacy_document : undefined,
+		legacyPath: typeof f.legacy_document_path === "string" ? f.legacy_document_path : undefined,
+		tags: Array.isArray(f.tags) ? f.tags.map(String) : undefined,
+		context: sections.context ?? "",
+		decision: sections.decision ?? "",
+		consequences: sections.consequences ?? "",
+		alternatives: sections.alternatives,
+		rawContent,
+		revision: getRecordRevision(content),
+	};
 }
 
 export function parseDocument(content: string): Document {

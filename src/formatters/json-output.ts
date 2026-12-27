@@ -3,6 +3,7 @@ import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
 import { taskAcceptanceCriteria } from "../markdown/task-body.ts";
 import type {
 	ChecklistItemNumbers,
+	DecisionSearchResult,
 	Document,
 	DocumentSearchResult,
 	Task,
@@ -94,6 +95,7 @@ type TaskDetailsJson = TaskSummaryJson & {
 	/** Why `isReady` above reads the way it does, from the same derivation. */
 	readiness: TaskReadiness;
 	documentation: string[];
+	decisions?: string[];
 	subtasks: Array<{ id: string; title: string }>;
 	acceptanceCriteria: ChecklistItemJson[];
 	definitionOfDone: ChecklistItemJson[];
@@ -116,7 +118,9 @@ type DocumentSummaryJson = {
 	updatedAt: string | null;
 };
 
-type SearchResultJson = { type: "task"; data: TaskSummaryJson } | { type: "document"; data: DocumentSummaryJson };
+type SearchResultJson =
+	| { type: "task"; data: TaskSummaryJson }
+	| { type: "document" | "decision"; data: DocumentSummaryJson };
 
 function nullable(value: string | undefined): string | null {
 	return value ?? null;
@@ -223,6 +227,7 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 		dependencyGraph: toDependencyGraphJson(task.dependencyGraph),
 		readiness: task.readiness,
 		documentation: task.documentation ?? [],
+		...(task.decisions?.length && { decisions: task.decisions }),
 		subtasks: sortByTaskId(task.subtaskSummaries ?? []),
 		acceptanceCriteria: toChecklistJson(task.acceptanceCriteriaItems),
 		definitionOfDone: toChecklistJson(task.definitionOfDoneItems),
@@ -289,6 +294,7 @@ export function taskViewJson(task: TaskDetail, projectRoot: string) {
  */
 export type SearchResultInput =
 	| DocumentSearchResult
+	| DecisionSearchResult
 	| (Omit<TaskSearchResult, "task"> & {
 			task: TaskListItem;
 	  });
@@ -304,6 +310,13 @@ export function searchJson(
 	for (const result of results) {
 		if (result.type === "task") {
 			publicResults.push({ type: "task", data: toTaskSummaryJson(result.task) });
+			continue;
+		}
+		if (result.type === "decision") {
+			publicResults.push({
+				type: "decision",
+				data: toDocumentSummaryJson(result.decision, projectRoot, join(docsDir, "..", "decisions")),
+			});
 			continue;
 		}
 		if (result.type === "document") {

@@ -11,7 +11,14 @@ import {
 	TaskDeletionAppliedError,
 } from "../core/backlog.ts";
 import type { ContentStore } from "../core/content-store.ts";
-import { changeDecision, type DecisionAction, decisionActions, decisionHistory } from "../core/decisions.ts";
+import {
+	changeDecision,
+	type DecisionAction,
+	decisionActions,
+	decisionHistory,
+	listDecisions,
+	readDecision,
+} from "../core/decisions.ts";
 import { documentBacklinks } from "../core/document-backlinks.ts";
 import { initializeProject } from "../core/init.ts";
 import { MilestoneOperationError, MilestoneOperations } from "../core/milestone-operations.ts";
@@ -23,6 +30,7 @@ import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { isCreateLockError, isTaskLockError } from "../file-system/operations.ts";
 import {
+	DECISION_STATUSES,
 	DOCUMENT_TYPE_VALUES,
 	type Document,
 	type SearchFilters,
@@ -283,7 +291,7 @@ export async function findNextAvailablePort(startPort: number, maxPort = MAX_POR
 }
 
 function validAttachments(data: Partial<Task>) {
-	return [data.references, data.documentation].every(
+	return [data.references, data.documentation, data.decisions].every(
 		(values) =>
 			values === undefined ||
 			(Array.isArray(values) && values.every((value) => typeof value === "string" && !!value.trim())),
@@ -468,6 +476,7 @@ export class BacklogServer {
 					"/milestones": spaIndexHtml,
 					"/drafts": spaIndexHtml,
 					"/decisions": spaIndexHtml,
+					"/decisions/*": spaIndexHtml,
 					"/documentation": spaIndexHtml,
 					"/documentation/*": spaIndexHtml,
 					"/archive": spaIndexHtml,
@@ -557,6 +566,35 @@ export class BacklogServer {
 					"/api/tasks/:id/promote-answer": {
 						POST: async (req: Request & { params: { id: string } }) => this.handleDecisionRequest(req, req.params.id),
 					},
+					"/api/decision-statuses": { GET: () => Response.json(DECISION_STATUSES) },
+					"/api/decisions": {
+						GET: async (req: Request) =>
+							this.decisionResponse(() =>
+								listDecisions(
+									this.core,
+									undefined,
+									undefined,
+									new URL(req.url).searchParams.get("archived") === "true",
+								),
+							),
+						POST: async (req: Request) =>
+							this.decisionResponse(async () => this.core.createDecisionFromInput(await req.json()), 201),
+					},
+					"/api/archive/decisions": {
+						GET: async () => this.decisionResponse(() => listDecisions(this.core, undefined, undefined, true)),
+					},
+					"/api/decision/:id": {
+						GET: async (req: Request & { params: { id: string } }) =>
+							this.decisionResponse(() => readDecision(this.core, req.params.id)),
+					},
+					"/api/decisions/:id": {
+						GET: async (req: Request & { params: { id: string } }) =>
+							this.decisionResponse(() => readDecision(this.core, req.params.id)),
+						PUT: async (req: Request & { params: { id: string } }) =>
+							this.decisionResponse(async () => this.core.editDecision(req.params.id, await req.json())),
+						DELETE: async (req: Request & { params: { id: string } }) =>
+							this.handleDecisionRequest(req, req.params.id, "delete"),
+					},
 					"/api/decisions/:id/history": {
 						GET: async (req: Request & { params: { id: string } }) => {
 							try {
@@ -584,9 +622,15 @@ export class BacklogServer {
 					"/api/docs/:id/backlinks": {
 						GET: async (req: Request & { params: { id: string } }) => {
 							try {
-								const doc = await this.core.getDocument(req.params.id);
+								const doc = await this.core.readDocumentLink(req.params.id);
 								if (!doc) return Response.json({ error: "Document not found" }, { status: 404 });
-								return Response.json(await documentBacklinks(this.core, doc));
+								return Response.json(
+									await documentBacklinks(
+										this.core,
+										doc,
+										"legacyId" in doc ? await this.core.allDecisions() : undefined,
+									),
+								);
 							} catch (error) {
 								return failedDocumentRead(error);
 							}
@@ -995,14 +1039,14 @@ export class BacklogServer {
 
 			let types: SearchResultType[] | undefined;
 			if (typeParams.length > 0) {
-				const allowed: SearchResultType[] = ["task", "document"];
+				const allowed: SearchResultType[] = ["task", "document", "decision"];
 				const normalizedTypes = typeParams
 					.map((value) => value.toLowerCase())
 					.filter((value): value is SearchResultType => {
 						return allowed.includes(value as SearchResultType);
 					});
 				if (normalizedTypes.length === 0) {
-					return Response.json({ error: "type must be task or document" }, { status: 400 });
+					return Response.json({ error: "type must be task, document or decision" }, { status: 400 });
 				}
 				types = normalizedTypes;
 			}
@@ -1080,6 +1124,7 @@ export class BacklogServer {
 				await this.core.refreshTasksForTaskRead();
 			}
 
+			if (!types || types.includes("decision")) searchService.setDecisions(await this.core.filesystem.listDecisions());
 			const results = searchService.search({ query, limit, types, filters });
 			// Fuse match values can contain the entire task body.
 			return Response.json(
@@ -1135,6 +1180,7 @@ export class BacklogServer {
 				dependencies: payload.dependencies,
 				references: payload.references,
 				documentation: payload.documentation,
+				decisions: payload.decisions,
 				modifiedFiles: payload.modifiedFiles,
 				parentTaskId: payload.parentTaskId,
 				implementationPlan: payload.implementationPlan,
@@ -1230,7 +1276,10 @@ export class BacklogServer {
 				{ status: 404 },
 			);
 		}
-		const filePath = await this.resolveTaskFile(path, task.documentation?.includes(path));
+		return this.openProjectFile(await this.resolveTaskFile(path, task.documentation?.includes(path)));
+	}
+
+	private async openProjectFile(filePath: string | Response) {
 		if (typeof filePath !== "string") return filePath;
 		try {
 			const opened = await openInEditor(filePath, await this.core.filesystem.loadConfig(), { wait: false });
@@ -1348,6 +1397,7 @@ export class BacklogServer {
 
 		if (!validAttachments(updates))
 			return Response.json({ error: "Expected lists of document or reference strings" }, { status: 400 });
+		if (updates.decisions !== undefined) updateInput.decisions = updates.decisions;
 		if (updates.documentation !== undefined) updateInput.documentation = updates.documentation;
 		if ("references" in updates && Array.isArray(updates.references)) {
 			updateInput.references = updates.references;
@@ -1671,10 +1721,53 @@ export class BacklogServer {
 		return Response.json(statuses);
 	}
 
-	private async handleDecisionRequest(req: Request, id: string, action?: DecisionAction): Promise<Response> {
+	private async decisionResponse(run: () => Promise<unknown>, status = 200) {
+		try {
+			return Response.json(await run(), { status });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (error instanceof RecordChangedError)
+				return Response.json({ error: message, code: "DOCUMENT_CHANGED" }, { status: 409 });
+			return Response.json(
+				{ error: message },
+				{
+					status: message.startsWith("Decision not found")
+						? 404
+						: message.startsWith("Ambiguous") || isCreateLockError(error)
+							? 409
+							: 400,
+				},
+			);
+		}
+	}
+	private async handleDecisionRequest(
+		req: Request,
+		id: string,
+		action?: DecisionAction | "archive" | "restore" | "delete" | "open-in-editor",
+	): Promise<Response> {
+		if (action === "delete")
+			return this.decisionResponse(async () =>
+				this.core.deleteDecision(id, req.body ? (await req.json()).expectedRevision : undefined),
+			);
+		if (action === "open-in-editor") {
+			const origin = req.headers.get("origin");
+			if (origin && origin !== new URL(req.url).origin)
+				return Response.json({ error: "Invalid request origin" }, { status: 403 });
+			if (!req.headers.get("content-type")?.startsWith("application/json"))
+				return Response.json({ error: "Expected JSON" }, { status: 415 });
+			const record = await readDecision(this.core, id).catch(() => null);
+			if (!record || record.archived || !/^decision-/i.test(record.id))
+				return Response.json({ error: "Active decision not found" }, { status: 404 });
+			const path = relative(this.core.filesystem.rootDir, this.core.filesystem.decisionFilePath(record));
+			return this.openProjectFile(await this.resolveTaskFile(path));
+		}
+		if (action === "archive" || action === "restore")
+			return this.decisionResponse(async () =>
+				this.core.moveDecision(id, action === "archive", req.body ? (await req.json()).expectedRevision : undefined),
+			);
 		if (action && !decisionActions.includes(action)) return new Response(null, { status: 404 });
 		try {
-			const body = await req.json();
+			const body = req.body ? await req.json() : {};
 			if (!body || typeof body !== "object" || Array.isArray(body))
 				throw new RecordRefusedError("Invalid request payload");
 			if (
@@ -1684,6 +1777,17 @@ export class BacklogServer {
 				throw new RecordRefusedError("expectedRevision must be a non-empty string.");
 			}
 			if (!action && isDraftId(id)) throw new RecordRefusedError("Only answers on active tasks can become decisions.");
+			if (action === "supersede" && body.by === undefined) {
+				if (body.existingId !== undefined) {
+					const superseded = await changeDecision(this.core, id, action, body.existingId, body.expectedRevision);
+					return Response.json({
+						superseded,
+						successor: await readDecision(this.core, superseded.supersededBy ?? body.existingId),
+						createdSuccessor: false,
+					});
+				}
+				if (body.title !== undefined) return Response.json(await this.core.supersedeWithNewDecision(id, body));
+			}
 			const doc = action
 				? await changeDecision(this.core, id, action, body.by, body.expectedRevision)
 				: await this.core.promoteTaskAnswer(id, body.number, body);
@@ -1743,7 +1847,7 @@ export class BacklogServer {
 
 	private async handleGetDoc(docId: string): Promise<Response> {
 		try {
-			const doc = await this.core.getDocument(docId);
+			const doc = await this.core.readDocumentLink(docId);
 			if (!doc) {
 				return Response.json({ error: "Document not found" }, { status: 404 });
 			}
@@ -2407,7 +2511,7 @@ export class BacklogServer {
 			// Calculate statistics using the exact same function as CLI
 			const statistics = getTaskStatistics(tasks, drafts, statuses, priorities, {
 				days,
-				documents: store.getDocuments(),
+				documents: await this.core.allDecisions(),
 				ambiguousIds: corpus.identityIndex?.getContestedIds(),
 			});
 

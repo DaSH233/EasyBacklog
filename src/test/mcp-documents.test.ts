@@ -138,18 +138,33 @@ describe("MCP document tools", () => {
 		expect(getText((await call("task_promote_answer", { id: task.id, number: 1 })).content)).toContain(
 			"Source: TASK-1 Q1",
 		);
-		expect(getText((await call("decision_view", { id: "doc-1" })).content)).toContain("UTC");
-		expect(getText((await call("decision_reject", { id: "doc-1" })).content)).toContain("rejected");
+		expect(getText((await call("decision_view", { id: "decision-1" })).content)).toContain("UTC");
+		expect(getText((await call("decision_reject", { id: "decision-1" })).content)).toContain("rejected");
 		expect(getText((await call("decision_create", { title: "Use local time" })).content)).toContain("proposed");
 		expect(getText((await call("decision_accept", { id: "2" })).content)).toContain("accepted");
+		expect((await call("decision_supersede", { id: "1", by: "2" })).isError).toBe(true);
+		expect((await call("decision_accept", { id: "1" })).isError).toBeFalsy();
 		expect((await call("decision_supersede", { id: "1", by: "2" })).isError).toBeFalsy();
 		expect(getText((await call("decision_history", { id: "1" })).content)).toContain(
-			"Current accepted decision: doc-2",
+			"Current accepted decision: decision-2",
 		);
 		const active = getText((await call("decision_list", { status: "accepted" })).content);
 		expect(active).toContain("Use local time");
 		expect(active).not.toContain("Zone?");
 		expect((await call("decision_supersede", { id: "2" })).isError).toBe(true);
+	});
+
+	it("resolves old document_view IDs after migration without granting document writes", async () => {
+		const old = await mcpServer.createDocumentFromInput({ title: "Old proposal", type: "decision" });
+		const preview = await mcpServer.migrateDecisions();
+		await mcpServer.migrateDecisions(preview.revision);
+		const call = (name: string, args: Record<string, unknown>) =>
+			mcpServer.testInterface.callTool({ params: { name, arguments: args } });
+		expect(getText((await call("document_view", { id: old.id })).content)).toContain(
+			"Decision decision-1 - Old proposal",
+		);
+		expect((await call("document_update", { id: old.id, title: "Unwanted rename" })).isError).toBe(true);
+		expect((await mcpServer.readDocumentLink(old.id))?.title).toBe("Old proposal");
 	});
 
 	it("links a superseded decision through document_update and returns the link in document_view", async () => {

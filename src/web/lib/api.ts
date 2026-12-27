@@ -6,6 +6,8 @@ import type { TaskCompletionConflict } from "../../core/task-completion.ts";
 import type { TaskDetail } from "../../core/task-detail.ts";
 import type {
 	BacklogConfig,
+	Decision,
+	DecisionInput,
 	Document,
 	DocumentCreateInput,
 	DocumentUpdateInput,
@@ -541,6 +543,26 @@ export class ApiClient {
 		return response.json();
 	}
 
+	async fetchDecision(id: string) {
+		return this.fetchJson<Decision>(`${API_BASE}/decisions/${encodeURIComponent(id)}`);
+	}
+	async archivedDecisions() {
+		return this.fetchJson<Decision[]>(`${API_BASE}/archive/decisions`);
+	}
+	async saveDecision(input: DecisionInput, id?: string): Promise<Decision> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions${id ? `/${encodeURIComponent(id)}` : ""}`, {
+			method: id ? "PUT" : "POST",
+			body: JSON.stringify(input),
+		});
+		return response.json();
+	}
+	async moveDecision(record: Decision, action: "archive" | "restore" | "delete") {
+		const url = `${API_BASE}/decisions/${encodeURIComponent(record.id)}${action === "delete" ? "" : `/${action}`}`;
+		await this.fetchWithoutRetry(url, {
+			method: action === "delete" ? "DELETE" : "POST",
+			body: JSON.stringify({ expectedRevision: record.revision }),
+		});
+	}
 	async decisionHistory(id: string): Promise<DecisionHistory> {
 		return this.fetchJson<DecisionHistory>(`${API_BASE}/decisions/${encodeURIComponent(id)}/history`);
 	}

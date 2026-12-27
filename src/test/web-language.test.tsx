@@ -1,3 +1,4 @@
+import DecisionDetail from "../web/components/DecisionDetail";
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode, useState } from "react";
@@ -194,7 +195,15 @@ describe("Web language preference", () => {
 		const container = setup("zh-CN");
 		const docs = [
 			{ id: "doc-1", title: "API", type: "guide", createdDate: "", rawContent: "接口说明", path: "team/api.md" },
-			{ id: "doc-2", title: "Storage", type: "decision", decisionStatus: "accepted", createdDate: "", rawContent: "缓存", path: "team/storage.md" },
+			{
+				id: "doc-2",
+				title: "Storage",
+				type: "decision",
+				decisionStatus: "accepted",
+				createdDate: "",
+				rawContent: "缓存",
+				path: "team/storage.md",
+			},
 		] satisfies import("../types").Document[];
 		mocks.push(spyOn(apiClient, "fetchNavigationCounts").mockResolvedValue({ drafts: 0, milestones: 0, archived: 0 }));
 		await render(
@@ -206,7 +215,7 @@ describe("Web language preference", () => {
 		const toggle = (title: string) => container.querySelector<HTMLButtonElement>(`button[title="${title}"]`)!.click();
 		await act(async () => toggle("team"));
 		expect(container.textContent).not.toContain("API");
-		expect(container.textContent).toContain("已接受");
+		expect(container.textContent).not.toContain("Storage");
 		await act(async () => toggle("指南"));
 		const saved = localStorage.getItem("docsFolderExpanded");
 		await act(async () => setNativeInputValue(search, "接口"));
@@ -218,7 +227,7 @@ describe("Web language preference", () => {
 		expect(container.textContent).toContain("没有匹配的文档");
 		await act(async () => search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 		expect(search.value).toBe("");
-		expect(container.textContent).toContain("Storage");
+		expect(container.textContent).not.toContain("Storage");
 		expect(container.querySelector('button[title="指南"]')?.getAttribute("aria-expanded")).toBe("false");
 		expect(localStorage.getItem("docsFolderExpanded")).toBe(saved);
 	});
@@ -228,9 +237,12 @@ describe("Web language preference", () => {
 		await render(
 			<ThemeProvider>
 				<Switcher />
-				<RouterProvider router={createMemoryRouter([
-					{ path: "/documentation/:id", element: <DocumentationDetail docs={[]} onRefreshData={async () => {}} /> },
-				], { initialEntries: ["/documentation/new"] })} />
+				<RouterProvider
+					router={createMemoryRouter(
+						[{ path: "/documentation/:id", element: <DocumentationDetail docs={[]} onRefreshData={async () => {}} /> }],
+						{ initialEntries: ["/documentation/new"] },
+					)}
+				/>
 			</ThemeProvider>,
 		);
 		const editor = container.querySelector("textarea")!;
@@ -248,10 +260,9 @@ describe("Web language preference", () => {
 		expect(editor.value).toContain("## 快速开始");
 		await choose("specification");
 		expect(editor.value).toContain("## 验收标准");
-		await choose("decision");
-		expect(editor.value).toContain("## 决策理由");
+		expect(type.querySelector('option[value="decision"]')).toBeNull();
 		await selectLanguage("en");
-		expect(editor.value).toContain("## Rationale");
+		expect(editor.value).toContain("## Requirements");
 		await act(async () => setNativeInputValue(editor, "My notes"));
 		await choose("guide");
 		await selectLanguage("zh-CN");
@@ -320,7 +331,7 @@ describe("Web language preference", () => {
 		);
 		const button = (text: string) =>
 			Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.startsWith(text))!;
-		expect(container.querySelector('a[href="/documentation/new?type=decision"]')).toBeTruthy();
+		expect(container.querySelector('a[href="/decisions/new"]')).toBeTruthy();
 		expect(button("已接受").getAttribute("aria-pressed")).toBe("true");
 		expect(container.querySelectorAll("article")).toHaveLength(1);
 		await act(async () => button("决策演进").click());
@@ -335,6 +346,74 @@ describe("Web language preference", () => {
 		await act(async () => button("接受").click());
 		expect(change).toHaveBeenCalledWith(proposed, "accept", undefined);
 		expect(container.querySelector('[role="status"]')?.textContent).toContain("已接受");
+	});
+
+	it("saves a Chinese proposal at its independent URL and keeps edits on conflict", async () => {
+		const container = setup("zh-CN");
+		Object.assign(window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
+		const row = {
+			id: "decision-7",
+			title: "时区",
+			revision: "one",
+			decisionStatus: "proposed",
+			status: "proposed",
+			type: "decision",
+			date: "2026-02-01",
+			createdDate: "2026-02-01",
+			rawContent: "",
+			context: "跨区",
+			decision: "采用 UTC",
+			consequences: "转换时间",
+			alternatives: "本地时间",
+		} as const;
+		const save = spyOn(apiClient, "saveDecision").mockResolvedValue(row);
+		const fetch = spyOn(apiClient, "fetchDecision").mockResolvedValue(row);
+		mocks.push(
+			save,
+			fetch,
+			spyOn(apiClient, "decisionHistory").mockResolvedValue({
+				id: row.id,
+				tasks: [],
+				history: [],
+				missing: undefined,
+				current: undefined,
+			}),
+		);
+		const router = createMemoryRouter(
+			[{ path: "/decisions/:id", element: <DecisionDetail docs={[]} dataVersion={1} onRefresh={async () => {}} /> }],
+			{ initialEntries: ["/decisions/new"] },
+		);
+		await render(
+			<ThemeProvider>
+				<RouterProvider router={router} />
+			</ThemeProvider>,
+		);
+		const button = (label: string) =>
+			Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent === label)!;
+		const fields = Array.from(
+			container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("article input, article textarea"),
+		);
+		expect(fields).toHaveLength(5);
+		expect(container.textContent).toContain("新建决策");
+		for (const [i, value] of [row.title, row.context, row.decision, row.consequences, row.alternatives].entries())
+			await act(async () => setNativeInputValue(fields[i]!, value));
+		await act(async () => button("保存").click());
+		expect(save.mock.calls[0]?.[0]).toMatchObject({
+			title: row.title,
+			context: row.context,
+			decision: row.decision,
+			consequences: row.consequences,
+			alternatives: row.alternatives,
+		});
+		expect(router.state.location.pathname).toBe("/decisions/decision-7");
+		expect(container.textContent).toContain("采用 UTC");
+		fetch.mockResolvedValue({ ...row, revision: "two" });
+		await act(async () => button("编辑").click());
+		const area = container.querySelector("textarea")!;
+		await act(async () => setNativeInputValue(area, "尚未保存"));
+		expect(container.textContent).toContain("决策已有新版本");
+		expect(area.value).toBe("尚未保存");
+		expect(button("保存").disabled).toBe(true);
 	});
 
 	it("links a superseded decision to its replacement in both directions", async () => {
@@ -359,8 +438,33 @@ describe("Web language preference", () => {
 			},
 		];
 		mocks.push(spyOn(apiClient, "fetchDoc").mockImplementation(async (id) => docs.find((doc) => doc.id === id)!));
+		mocks.push(
+			spyOn(apiClient, "fetchDecision").mockImplementation(async (id) => {
+				const data = docs.find((d) => d.id === id)!;
+				return {
+					...data,
+					type: "decision",
+					status: data.decisionStatus!,
+					decisionStatus: data.decisionStatus!,
+					date: data.createdDate,
+					context: "",
+					decision: "",
+					consequences: "",
+				};
+			}),
+			spyOn(apiClient, "decisionHistory").mockResolvedValue({
+				id: "doc-1",
+				tasks: [],
+				history: [],
+				missing: undefined,
+				current: undefined,
+			}),
+		);
 		const router = createMemoryRouter(
-			[{ path: "/documentation/:id", element: <DocumentationDetail docs={docs} onRefreshData={async () => {}} /> }],
+			[
+				{ path: "/documentation/:id", element: <DocumentationDetail docs={docs} onRefreshData={async () => {}} /> },
+				{ path: "/decisions/:id", element: <DecisionDetail docs={docs} dataVersion={1} onRefresh={async () => {}} /> },
+			],
 			{ initialEntries: ["/documentation/1"] },
 		);
 		await render(
@@ -368,54 +472,80 @@ describe("Web language preference", () => {
 				<RouterProvider router={router} />
 			</ThemeProvider>,
 		);
-		const target = container.querySelector<HTMLAnchorElement>('a[href="/documentation/2"]')!;
+		const target = container.querySelector<HTMLAnchorElement>('a[href="/decisions/doc-2"]')!;
 		expect(target.textContent).toContain("新方案");
 		await act(async () => target.click());
-		expect(container.querySelector('a[href="/documentation/1"]')?.textContent).toContain("旧方案");
+		expect(container.querySelector('a[href="/decisions/doc-1"]')?.textContent).toContain("旧方案");
 		expect(container.textContent).toContain("取代了");
 	});
 
 	it("retains local text and stops a save when a new document revision arrives in the sidebar", async () => {
 		const container = setup("en");
 		const record: BacklogDocument = {
-			id: "doc-1", title: "Guide", type: "guide", rawContent: "Initial", createdDate: "2026-11-01", revision: "first",
+			id: "doc-1",
+			title: "Guide",
+			type: "guide",
+			rawContent: "Initial",
+			createdDate: "2026-11-01",
+			revision: "first",
 		};
 		const fetchDoc = spyOn(apiClient, "fetchDoc").mockResolvedValue(record);
 		mocks.push(fetchDoc);
 		function Page() {
 			const [doc, setDoc] = useState(record);
-			return <>
-				<button id="refresh-list" onClick={() => setDoc({ ...record, rawContent: "Remote", revision: "second" })} />
-				<DocumentationDetail docs={[doc]} onRefreshData={async () => {}} />
-			</>;
+			return (
+				<>
+					<button id="refresh-list" onClick={() => setDoc({ ...record, rawContent: "Remote", revision: "second" })} />
+					<DocumentationDetail docs={[doc]} onRefreshData={async () => {}} />
+				</>
+			);
 		}
 		const router = createMemoryRouter([{ path: "/documentation/:id", element: <Page /> }], {
 			initialEntries: ["/documentation/1?edit=true"],
 		});
-		await render(<ThemeProvider><RouterProvider router={router} /></ThemeProvider>);
+		await render(
+			<ThemeProvider>
+				<RouterProvider router={router} />
+			</ThemeProvider>,
+		);
 		await act(async () => setNativeInputValue(container.querySelector("textarea")!, "Local"));
 		await act(async () => container.querySelector<HTMLButtonElement>("#refresh-list")!.click());
 		expect(container.querySelector("textarea")?.value).toBe("Local");
 		expect(container.textContent).toContain("A newer version of this document is available.");
-		expect(Array.from(container.querySelectorAll("button")).find(b => b.textContent === "Save")?.disabled).toBe(true);
+		expect(Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Save")?.disabled).toBe(true);
 		expect(fetchDoc).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps a document draft on conflicts and failed reloads and guards navigation", async () => {
 		const container = setup("zh-CN");
 		const record: BacklogDocument = {
-			id: "doc-1", title: "Guide", type: "guide", rawContent: "Initial", createdDate: "2026-11-01", revision: "first",
+			id: "doc-1",
+			title: "Guide",
+			type: "guide",
+			rawContent: "Initial",
+			createdDate: "2026-11-01",
+			revision: "first",
 		};
 		const fetchDoc = spyOn(apiClient, "fetchDoc").mockResolvedValue(record);
-		const update = spyOn(apiClient, "updateDoc").mockRejectedValue(new ApiError("Changed", 409, "", { code: "DOCUMENT_CHANGED" }));
+		const update = spyOn(apiClient, "updateDoc").mockRejectedValue(
+			new ApiError("Changed", 409, "", { code: "DOCUMENT_CHANGED" }),
+		);
 		const confirm = spyOn(window, "confirm").mockReturnValue(false);
 		mocks.push(fetchDoc, update, confirm);
-		const router = createMemoryRouter([
-			{ path: "/documentation/:id", element: <DocumentationDetail docs={[record]} onRefreshData={async () => {}} /> },
-			{ path: "/", element: <div>Home</div> },
-		], { initialEntries: ["/", "/documentation/1?edit=true"] });
-		await render(<ThemeProvider><RouterProvider router={router} /></ThemeProvider>);
-		const button = (label: string) => Array.from(container.querySelectorAll("button")).find(b => b.textContent === label)!;
+		const router = createMemoryRouter(
+			[
+				{ path: "/documentation/:id", element: <DocumentationDetail docs={[record]} onRefreshData={async () => {}} /> },
+				{ path: "/", element: <div>Home</div> },
+			],
+			{ initialEntries: ["/", "/documentation/1?edit=true"] },
+		);
+		await render(
+			<ThemeProvider>
+				<RouterProvider router={router} />
+			</ThemeProvider>,
+		);
+		const button = (label: string) =>
+			Array.from(container.querySelectorAll("button")).find((b) => b.textContent === label)!;
 		const click = async (label: string) => act(async () => button(label).click());
 		const editor = () => container.querySelector("textarea")!;
 		const unload = () => window.dispatchEvent(new window.Event("beforeunload", { cancelable: true }));

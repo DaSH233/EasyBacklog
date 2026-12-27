@@ -64,7 +64,7 @@ it("reviews one legacy task without writing, rejects stale revisions and keeps u
 	const review = () => run("task", "normalize-docs", task.id, "--preview", "--json");
 	const apply = (revision: string) => run("task", "normalize-docs", task.id, "--expected-impact", revision, "--json");
 	const first = JSON.parse((await review()).text());
-	expect(first.after).toEqual({ documentation: ["doc-1", "x.md"], references: ["src/code.ts"] });
+	expect(first.after).toEqual({ decisions: [], documentation: ["doc-1", "x.md"], references: ["src/code.ts"] });
 	expect((await read())?.revision).toBe(before?.revision);
 	await core.updateTaskFromInput(task.id, { description: "Keep this body" });
 	expect((await read())?.documentation).toEqual(before?.documentation);

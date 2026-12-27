@@ -17,7 +17,7 @@ interface Token {
 	malformed: boolean;
 }
 
-const RESULT_TYPES: SearchResultType[] = ["task", "document"];
+const RESULT_TYPES: SearchResultType[] = ["task", "document", "decision"];
 
 export function parseSearchCommandQuery(input: string): ParsedSearchCommandQuery {
 	const result: ParsedSearchCommandQuery = { query: "" };

@@ -39,7 +39,7 @@ export async function runOverviewCommand(
 
 		// Calculate statistics
 		const statsStart = performance.now();
-		const documents = await core.fs.listDocuments();
+		const documents = await core.allDecisions();
 		const now = new Date();
 		const calculate = (days: number | null) =>
 			getTaskStatistics(activeTasks, drafts, statuses, priorities, { ambiguousIds, days, documents, now });

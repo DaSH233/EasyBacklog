@@ -263,7 +263,7 @@ export default function ProjectOverview({ dataVersion, isLoading, dateFormat, on
 								<Link
 									key={doc.id}
 									className={button}
-									to={`/documentation/${encodeURIComponent(doc.id.replace(/^doc-/i, ""))}`}
+									to={`/decisions/${encodeURIComponent(doc.id)}`}
 								>
 									<span className={muted + " font-mono"}>{doc.id}</span>
 									<span className="truncate">{doc.title}</span>

@@ -26,13 +26,13 @@ Omit `content` in `document_create` to start from the selected type's Markdown t
 
 Use `task_ask` with `id`, `body` and optional `author`. Find tasks awaiting feedback with `task_list` and `needsFeedback: true`. Read the number with `task_view`, then supply `number`, `id` and `body` to `task_answer`. Answers are stored once per question.
 
-- Search `decision_list` by `status` and `search`. Use `decision_view` and `decision_history` with a document `id` to read a decision, trace replacements and check related tasks.
+- Search `decision_list` by `status` and `search`. Use `decision_view` and `decision_history` with a decision `id` to read a decision, trace replacements and check related tasks.
 - To preview a demotion, call `task_edit` with `id`, `status: "Draft"` and `preview: true`. For deletion, call `task_delete` with an archived ID and `preview: true`. Check `affected` and repeat without `preview`, passing `revision` as `expectedImpact`. A conflict requires a fresh preview. Use the new ID after conversion.
 - `task_view` includes recorded status and checklist changes. Checklist numbers describe the list at the time of the change. Earlier history may be unknown. Lists and search omit the history and require every supplied label.
-- Use `decision_create` with `title` and optional `content` to propose a choice. `task_promote_answer` takes the task `id`, question `number` and optional `title` and `decision` overrides. It preserves the answer and returns the same decision on repeat calls. Use the decision's document ID in task `documentation`, for example `doc-1`. Older document IDs in `references` remain readable.
-- Use `decision_accept`, `decision_reject` or `decision_supersede` with a document `id` only for a confirmed choice. For `decision_supersede` pass the replacement ID in `by`. The replacement's status stays unchanged.
+- Use `decision_create` with `title` and optional `content` to propose a choice. `task_promote_answer` takes the task `id`, question `number` and optional `title` and `decision` overrides. It preserves the answer and returns the same decision on repeat calls. Attach the decision ID to task `decisions`, for example `decision-1`. Legacy document links remain readable.
+- Use `decision_accept`, `decision_reject` or `decision_supersede` with a decision `id` only for a confirmed choice. For `decision_supersede` pass the replacement ID in `by`. The replacement's status stays unchanged.
 
-For shared architectural choices use `document_create` with `type: "decision"`. Use `document_update` with the document ID and `decisionStatus` to set `proposed` (default), `accepted`, `rejected`, or `superseded` without changing the body. Use `supersededBy` with a replacement decision document ID to link the older decision. An empty string removes the link. See [Migrating legacy decision records](../../CLI-INSTRUCTIONS.md#migrating-legacy-decision-records) for records from the retired standalone module.
+- Use `decision_edit` to update context, decision, consequences or alternatives. Use `decision_archive` and `decision_restore` to move records. `decision_delete` permanently removes an archived decision and cleans up structured links. Preview legacy document conversion with `backlog decision migrate --preview --json`.
 
 Document tool `path` inputs are subdirectories under the configured docs directory, for example `guides/setup`.
 Created and updated document responses include the persisted docs-relative file path. Absolute paths and traversal

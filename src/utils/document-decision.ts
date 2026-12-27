@@ -34,19 +34,19 @@ export function fromAnswer(doc: Document, task: Task, question: TaskQuestion): b
 		!!source &&
 		!!question.answer &&
 		source.index === question.index &&
-		source.askedAt === question.createdDate &&
+		(!source.askedAt || source.askedAt === question.createdDate) &&
 		taskIdsEqual(task.id, source.taskId)
 	);
 }
 
-export function filterDecisions(docs: Document[], status?: string, query?: string) {
+export function filterDecisions<T extends Document>(docs: T[], status?: string, query?: string, archived = false) {
 	if (status !== undefined) documentDecisionStatus("decision", status);
 	const text = query?.trim().toLowerCase();
 	return docs
 		.filter(
 			(doc) =>
 				doc.type === "decision" &&
-				!doc.archived &&
+				!!doc.archived === archived &&
 				(!status || doc.decisionStatus === status) &&
 				(!text ||
 					[doc.id, doc.title, doc.rawContent, doc.supersededBy, doc.sourceQuestion?.taskId, ...(doc.tags ?? [])].some(

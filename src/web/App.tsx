@@ -41,6 +41,7 @@ import { parseBrowserLoadingState } from '../utils/browser-loading-state';
 // Keep Markdown rendering and editing out of the initial board bundle.
 const ArchivePage = lazy(() => import('./components/ArchivePage'));
 const DocumentationDetail = lazy(() => import('./components/DocumentationDetail'));
+const DecisionDetail = lazy(() => import("./components/DecisionDetail"));
 const DecisionsPage = lazy(() => import("./components/DecisionsPage"));
 const ProjectOverview = lazy(() => import("./components/ProjectOverview"));
 const TaskDetailsModal = lazy(() => import('./components/TaskDetailsModal'));
@@ -241,7 +242,10 @@ function AppContent() {
             }
             return { ...task, milestone: canonicalMilestone || undefined };
           });
-    const docsList = documentResults.map((result) => result.document);
+    const docsList = [
+      ...documentResults.map(result => result.document),
+      ...results.flatMap(result => result.type === "decision" ? [result.decision] : []),
+    ];
 
     // Reconcile instead of replacing: unchanged records keep their identity, so
     // views re-render only for real changes and a refresh that merely echoes an
@@ -903,6 +907,7 @@ function AppContent() {
             }
           />
             <Route path="drafts" element={<DraftsList onEditTask={openDraftModal} onNewDraft={handleNewDraft} dateFormat={config?.dateFormat} />} />
+            <Route path="decisions/:id/:title?" element={<DecisionDetail dateFormat={config?.dateFormat} docs={docs} onRefresh={refreshData} dataVersion={dataVersion} />} />
             <Route path="decisions" element={<DecisionsPage docs={docs} isLoading={isLoading} dateFormat={config?.dateFormat} onRefresh={refreshData} dataVersion={dataVersion} />} />
             <Route path="documentation" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
             <Route path="documentation/:id" element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />

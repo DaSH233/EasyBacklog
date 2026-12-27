@@ -94,6 +94,7 @@ export interface Task {
 	dependencies: string[];
 	references?: string[];
 	documentation?: string[];
+	decisions?: string[];
 	modifiedFiles?: string[];
 	/** Internal list reads keep the Markdown until a detail or text search needs its sections. */
 	readonly bodyDeferred?: boolean;
@@ -187,6 +188,7 @@ export interface TaskCreateInput {
 	dependencies?: string[];
 	references?: string[];
 	documentation?: string[];
+	decisions?: string[];
 	modifiedFiles?: string[];
 	parentTaskId?: string;
 	implementationPlan?: string;
@@ -224,6 +226,9 @@ export interface TaskUpdateInput {
 	addReferences?: string[];
 	removeReferences?: string[];
 	documentation?: string[];
+	decisions?: string[];
+	addDecisions?: string[];
+	removeDecisions?: string[];
 	addDocumentation?: string[];
 	removeDocumentation?: string[];
 	modifiedFiles?: string[];
@@ -298,6 +303,39 @@ export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 export type DecisionSource = { taskId: string; index: number; askedAt: string };
 export type PromoteAnswerInput = { title?: string; decision?: string; expectedRevision?: string };
 
+export interface DecisionFields {
+	context: string;
+	decision: string;
+	consequences: string;
+	alternatives?: string;
+}
+export interface Decision extends DecisionFields {
+	id: string;
+	title: string;
+	status: DecisionStatus;
+	date: string;
+	updatedDate?: string;
+	supersededBy?: string;
+	sourceQuestion?: DecisionSource;
+	revision?: string;
+	rawContent: string;
+	path?: string;
+	archived?: boolean;
+	legacyId?: string;
+	legacyPath?: string;
+	tags?: string[];
+	// Shared display fields for the existing localized review and statistics views.
+	type: "decision";
+	decisionStatus: DecisionStatus;
+	createdDate: string;
+}
+export type DecisionInput = Partial<DecisionFields> & {
+	title?: string;
+	status?: string;
+	supersededBy?: string;
+	content?: string;
+	expectedRevision?: string;
+};
 export interface Document {
 	sourceQuestion?: DecisionSource;
 	revision?: string;
@@ -344,7 +382,7 @@ export type DocumentUpdateInput = {
 	tags?: string[];
 };
 
-export type SearchResultType = "task" | "document";
+export type SearchResultType = "task" | "document" | "decision";
 
 export type SearchPriorityFilter = string;
 
@@ -389,7 +427,13 @@ export interface DocumentSearchResult {
 	matches?: SearchMatch[];
 }
 
-export type SearchResult = TaskSearchResult | DocumentSearchResult;
+export interface DecisionSearchResult {
+	type: "decision";
+	score: number | null;
+	decision: Decision;
+	matches?: SearchMatch[];
+}
+export type SearchResult = TaskSearchResult | DocumentSearchResult | DecisionSearchResult;
 
 /**
  * Configuration for ID prefixes used in task files.

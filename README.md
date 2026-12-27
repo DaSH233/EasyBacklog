@@ -85,25 +85,25 @@ backlog task answer TASK-1 1 "统一使用 UTC。" --author "@lin"
 
 ```sh
 backlog task promote-answer TASK-1 1 --title "报表时间统一使用 UTC"
-backlog decision accept doc-1
-backlog task edit TASK-1 --add-doc doc-1
-backlog decision history doc-1
+backlog decision accept decision-1
+backlog task edit TASK-1 --add-decision decision-1
+backlog decision history decision-1
 backlog doc create "报表导出指南" --type guide
 ```
 
-第一条命令生成待审决策 `doc-1`，保留来源任务和问题编号。确认团队同意后再执行 `accept`。运行 `history` 可以看到当前生效的决策和来源问题 `TASK-1 Q1`。
+第一条命令生成待审决策 `decision-1`，保留来源任务和问题编号。确认团队同意后再执行 `accept`。运行 `history` 可以看到当前生效的决策和来源问题 `TASK-1 Q1`。
 
-在任务详情的「文档」中点「添加文档」，按标题、编号或标签搜索。点击标题可直接查看文档或决策，已归档的文档仍可只读查看。项目文件在本地编辑器中打开，外部网址在新标签页打开。
+在任务详情中点「添加文档」或「添加决策」，按标题、编号或标签搜索。点击标题可直接查看文档或决策，已归档的文档仍可只读查看。项目文件在本地编辑器中打开，外部网址在新标签页打开。
 
 ```bash
 backlog task edit TASK-1 --add-doc doc-1 --add-doc docs/api.md --add-doc https://example.org/spec
 ```
 
-任务的 `documentation` 列表用 `doc-1` 这类编号关联项目文档和决策，用项目相对路径关联文件，用 HTTP(S) 网址关联外部资料。议题、PR 等普通引用仍放在 `references`。
+任务的 `decisions` 列表用 `decision-1` 这类编号关联决策。`documentation` 用 `doc-1` 这类编号关联项目文档，用项目相对路径关联文件，用 HTTP(S) 网址关联外部资料。议题、PR 等普通引用仍放在 `references`。
 
 旧版编号、可唯一匹配的文档路径和 `references` 中的文档编号可直接读取。要整理单条任务或草稿，先运行 `backlog task normalize-docs TASK-1 --preview --json`，核对 `before` 和 `after`，再用返回的 `revision` 执行 `backlog task normalize-docs TASK-1 --expected-impact <revision>`。预览不会写入，记录或转换结果发生变化后需要重新预览。
 
-「决策」和「文档」展示的是同一份记录。新建文档时，可选 README、指南、规范、普通文档或决策记录模板。网页模板跟随界面语言，命令行默认生成英文提纲。
+在「决策」页新建记录，可以分别填写背景、决策、影响和备选方案。每条决策都保存在 `backlog/decisions/` 下的独立 Markdown 文件里。文档仍有 README、指南、规范和普通文档模板。
 
 ### 3. 安排版本并完成验收
 
@@ -140,9 +140,9 @@ backlog statistics --days 30 --plain
 <details>
 <summary>更新决策与迁移旧记录</summary>
 
-如果新的决策 `doc-3` 取代了 `doc-1`，运行 `backlog decision supersede doc-1 --by doc-3`。旧决策保留原文，替代关系不会自动批准新提议。只有替代链末尾的决策已接受且未归档时，才会标为当前决策。
+如果新的决策 `decision-3` 取代了 `decision-1`，运行 `backlog decision supersede decision-1 --with decision-3`。旧决策保留原文，替代关系不会自动批准新提议。只有替代链末尾的决策已接受且未归档时，才会标为当前决策。
 
-升级时不会自动改写旧决策文件。按[旧决策迁移步骤](CLI-INSTRUCTIONS.md#migrating-legacy-decision-records)保留原编号、日期和状态，核对任务引用后再处理旧文件。
+升级时不会自动改写数据。原有的独立决策可直接读取。旧版决策文档仍可通过 `doc-N` 和原网址打开。运行 `backlog decision migrate --preview --json` 查看编号映射和受影响的任务、草稿。确认后按[迁移步骤](CLI-INSTRUCTIONS.md#migrating-legacy-decision-records)应用，归档状态和旧链接会保留。
 
 </details>
 

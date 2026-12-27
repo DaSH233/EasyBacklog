@@ -1,4 +1,5 @@
 import { removalLines } from "../lib/removal-preview";
+import { decisionKey, decisionReferenceKey } from "../../utils/decision-id";
 import TaskDocuments from "./TaskDocuments";
 import { attachmentEntries, attachmentValue, documentResolver } from "../../utils/task-documents";
 import TaskQuestions from "./TaskQuestions";
@@ -87,6 +88,7 @@ type TaskDetailsFormState = {
   project: string;
   dependencies: string[];
   references: string[];
+  decisions: string[];
   documentation: string[];
   modifiedFiles: string[];
   milestone: string;
@@ -145,6 +147,7 @@ const buildTaskDetailsFormState = ({
   project: task?.project || "",
   dependencies: task?.dependencies || [],
   references: task?.references || [],
+  decisions: task?.decisions || [],
   documentation: task?.documentation || [],
   modifiedFiles: task?.modifiedFiles || [],
   milestone: task?.milestone || "",
@@ -420,6 +423,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
   const typeUpdateInFlightRef = useRef(false);
   const typeUpdateRequestRef = useRef(0);
   const [dependencies, setDependencies] = useState<string[]>(task?.dependencies || []);
+  const [decisions, setDecisions] = useState<string[]>(task?.decisions || []);
   const [documentation, setDocumentation] = useState<string[]>(task?.documentation || []);
   const [references, setReferences] = useState<string[]>(task?.references || []);
   const [fileOpenError, setFileOpenError] = useState<string | null>(null);
@@ -502,6 +506,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     setTaskType(next.taskType);
     setProject(next.project);
     setDependencies(next.dependencies);
+    setDecisions(next.decisions);
     setDocumentation(next.documentation);
     setReferences(next.references);
     setModifiedFiles(next.modifiedFiles);
@@ -693,6 +698,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       setDependencies((current) =>
         preserveDirtyRefreshValue(current, previousFormState.dependencies, nextFormState.dependencies, areJsonEqual),
       );
+      setDecisions(current => preserveDirtyRefreshValue(current, previousFormState.decisions, nextFormState.decisions, areJsonEqual));
       setDocumentation((current) =>
         preserveDirtyRefreshValue(current, previousFormState.documentation, nextFormState.documentation, areJsonEqual),
       );
@@ -751,6 +757,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       !areJsonEqual(assignee, createModeAssignee) ||
       labels.length > 0 ||
       dependencies.length > 0 ||
+      decisions.length > 0 ||
       documentation.length > 0 ||
       references.length > 0 ||
       modifiedFiles.length > 0);
@@ -981,6 +988,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       // re-send a value the form never showed -- clearing a stale project when none are
       // configured, or failing the whole save when the stored value is no longer valid.
       if (isCreateMode) {
+        if (decisions.length) taskData.decisions = decisions;
         if (documentation.length) taskData.documentation = documentation;
         if (references.length) taskData.references = references;
         taskData.type = taskType;
@@ -1083,6 +1091,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
     if (updates.type !== undefined) setTaskType(String(updates.type));
     if (updates.project !== undefined) setProject(String(updates.project));
     if (updates.dependencies !== undefined) setDependencies(updates.dependencies as string[]);
+    if (updates.decisions !== undefined) setDecisions(updates.decisions);
     if (updates.documentation !== undefined) setDocumentation(updates.documentation);
     if (updates.references !== undefined) setReferences(updates.references as string[]);
     if (updates.modifiedFiles !== undefined) setModifiedFiles(updates.modifiedFiles as string[]);
@@ -1092,7 +1101,8 @@ export const TaskDetailsModal: React.FC<Props> = ({
     if (task) {
       try {
         const updated = await persistTaskUpdates(updates);
-        if ((updates.documentation || updates.references) && updated.id === task.id && modalIdentityRef.current === modalIdentity) {
+        if ((updates.decisions || updates.documentation || updates.references) && updated.id === task.id && modalIdentityRef.current === modalIdentity) {
+          setDecisions(updated.decisions ?? []);
           setDocumentation(updated.documentation ?? []);
           setReferences(updated.references ?? []);
         }
@@ -1100,6 +1110,7 @@ export const TaskDetailsModal: React.FC<Props> = ({
       } catch (err) {
         if (updates.status !== undefined) setStatus(task.status);
         if (err instanceof CompletionCancelled) return;
+        if (updates.decisions !== undefined) setDecisions(task.decisions ?? []);
         if (updates.documentation !== undefined) setDocumentation(task.documentation ?? []);
         if (updates.references !== undefined) setReferences(task.references ?? []);
         console.error("Failed to update task metadata", err);
@@ -1281,8 +1292,23 @@ export const TaskDetailsModal: React.FC<Props> = ({
   const displayId = task?.id ?? "";
   const resolver = useMemo(() => documentResolver(documents), [documents]);
   const resolvedLinks = new Map((task as TaskDetail | undefined)?.documentLinks?.map(link => [link.value, link]));
-  const resolveAttachment = (value: string) => resolvedLinks.get(value) ?? resolver(value);
+  const resolveAttachment = (value: string) => {
+    const stored = resolvedLinks.get(value);
+    if (stored) return stored;
+    const key = decisionReferenceKey(value);
+    if (!key) return resolver(value);
+    const matches = documents.filter(doc => decisionReferenceKey(doc.id) === key);
+    return {
+      value, key,
+      document: matches.length === 1 ? matches[0] : undefined,
+      ambiguous: matches.length > 1,
+      missing: !matches.length,
+    };
+  };
   const attachments = attachmentEntries({ documentation, references }, resolveAttachment);
+  const isChoice = (item: ReturnType<typeof resolveAttachment>) =>
+    item.document?.type === "decision" || !!decisionReferenceKey(item.value);
+  const decisionEntries = [...decisions.map(resolveAttachment), ...attachments.documents.filter(isChoice)];
   const visibleReferences = [...new Set(attachments.references)].filter(ref => !modifiedFiles.includes(ref));
 
   return (
@@ -1677,9 +1703,29 @@ export const TaskDetailsModal: React.FC<Props> = ({
 
           {fileOpenError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{t(fileOpenError)}</p>}
           <TaskDocuments
+            key={modalIdentity + "-decisions"}
+            decisionMode
+            entries={decisionEntries}
+            documents={documents.filter(d => d.type === "decision")}
+            readOnly={isReadOnly}
+            disabled={saving || hasPendingUpdates || newVersionAvailable || demoting || refreshing}
+            resolve={value => resolveAttachment(decisionKey(value) ?? value)}
+            onChange={(value, remove) => {
+              const keep = (item: string) => attachmentValue(resolveAttachment(item)) !== value;
+              const changes: InlineMetaUpdatePayload = {
+                decisions: remove ? decisions.filter(keep) : [...decisions, value],
+              };
+              if (remove && documentation.some(item => !keep(item))) {
+                changes.documentation = attachments.documents.filter(link => keep(link.value)).map(link => link.value);
+              }
+              if (remove && references.some(item => !keep(item))) changes.references = references.filter(keep);
+              void handleInlineMetaUpdate(changes);
+            }}
+          />
+          <TaskDocuments
             key={modalIdentity}
-            entries={attachments.documents}
-            documents={documents}
+            entries={attachments.documents.filter(link => !isChoice(link))}
+            documents={documents.filter(d => d.type !== "decision")}
             taskId={task?.id}
             readOnly={isReadOnly}
             disabled={saving || hasPendingUpdates || newVersionAvailable || demoting || refreshing}

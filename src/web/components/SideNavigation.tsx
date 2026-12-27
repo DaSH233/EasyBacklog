@@ -1,3 +1,4 @@
+import { decisionPath } from "../../utils/decision-id";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { getStatusColor } from "../utils/task-table";
 import type { Task } from "../../types";
@@ -7,11 +8,9 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Tooltip } from 'react-tooltip';
 import {
 	type Document,
-	type DocumentSearchResult,
 	type DocumentType,
 	type SearchResult,
 	type SearchResultType,
-	type TaskSearchResult,
 } from '../../types';
 import ErrorBoundary from './ErrorBoundary';
 import { createUrlPath, sanitizeUrlTitle } from '../utils/urlHelpers';
@@ -426,7 +425,8 @@ const SideNavigation = memo(function SideNavigation({
 		return sorted.slice(0, 5);
 	}, [searchQuery, searchResults]);
 
-	const docGroups = useMemo(() => groupDocuments(docs, docQuery, t), [docs, docQuery, t]);
+	const documents = useMemo(() => docs.filter(doc => doc.type !== "decision"), [docs]);
+	const docGroups = useMemo(() => groupDocuments(documents, docQuery, t), [documents, docQuery, t]);
 	const filteringDocs = Boolean(docQuery.trim());
 	// Open matches without overwriting the user's saved folder and category choices.
 	const toggleFolder = useCallback((path: string) => {
@@ -508,9 +508,11 @@ const SideNavigation = memo(function SideNavigation({
 					<div className="space-y-1">
 						{unifiedSearchResults.map((result, index) => {
 							const item = result.type === 'task'
-								? (result as TaskSearchResult).task
-								: (result as DocumentSearchResult).document;
+								? result.task
+								: result.type === "decision" ? result.decision : result.document;
+							const isDecision = result.type === "decision" || (result.type === "document" && result.document.type === "decision");
 							const getResultLink = () => {
+								if (isDecision) return decisionPath(item.id);
 								if (result.type === 'document') {
 									return `/documentation/${stripIdPrefix(item.id)}/${sanitizeUrlTitle(item.title)}`;
 								}
@@ -520,6 +522,7 @@ const SideNavigation = memo(function SideNavigation({
 							};
 
 							const getResultIcon = () => {
+								if (isDecision) return <span className="text-amber-600"><Icons.DocumentChart /></span>;
 								if (result.type === 'document') return <span className="text-green-500"><Icons.DocumentPage /></span>;
 								return <span className="text-purple-500"><Icons.Tasks /></span>;
 							};
@@ -738,7 +741,7 @@ const SideNavigation = memo(function SideNavigation({
 											{isDocsCollapsed ? <Icons.ChevronRight /> : <Icons.ChevronDown />}
 									</button>
 									<span className="text-gray-500 dark:text-gray-400"><Icons.Document /></span>
-									<span className="text-sm font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-400 whitespace-nowrap">{t("Documents (")}<NavigationCount count={docs.length} isLoading={isLoading} error={error} label={t("document")} />)
+									<span className="text-sm font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-400 whitespace-nowrap">{t("Documents (")}<NavigationCount count={documents.length} isLoading={isLoading} error={error} label={t("document")} />)
 									</span>
 								</div>
 									<button
@@ -760,7 +763,7 @@ const SideNavigation = memo(function SideNavigation({
 										<LoadingPhase className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400" />
 									) : error ? (
 										<p className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">{t("Documents unavailable")}</p>
-									) : docs.length === 0 ? (
+									) : documents.length === 0 ? (
 										<p className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">{t("No documents")}</p>
 									) : (
 										<>

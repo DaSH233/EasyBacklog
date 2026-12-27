@@ -152,6 +152,7 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 	}
 
 	const attachments = displayAttachments(task);
+	if (task.decisions?.length) lines.push(`Decisions: ${task.decisions.join(", ")}`);
 	if (attachments.references?.length) {
 		lines.push(`References: ${attachments.references.join(", ")}`);
 	}

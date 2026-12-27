@@ -1,10 +1,10 @@
-import {RelatedTask} from "./ReferencedBy";
+import { RelatedTask } from "./ReferencedBy";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { DecisionAction, DecisionHistory } from "../../core/decisions";
 import { DECISION_STATUSES, type Document } from "../../types";
 import { filterDecisions } from "../../utils/document-decision";
-import { documentIdsEqual } from "../../utils/document-id";
+import { decisionKey, decisionPath as path, decisionReferenceKey } from "../../utils/decision-id";
 import { useTranslation } from "../contexts/LanguageContext";
 import { apiClient, hasConflictCode } from "../lib/api";
 import { DecisionStatusBadge, decisionStatusLabels } from "./DecisionStatusBadge";
@@ -16,9 +16,9 @@ const control =
 	"rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:hover:bg-gray-700";
 const primary = "rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
 const secondary = "text-xs text-gray-500 dark:text-gray-400";
-const path = (id: string) => `/documentation/${encodeURIComponent(id.replace(/^doc-/i, ""))}`;
+const decisionIdsEqual = (a: string, b: string) => decisionKey(a) === decisionKey(b);
 
-function History({ id, dataVersion, close }: { id: string; dataVersion: number; close: () => void }) {
+export function History({ id, dataVersion, close }: { id: string; dataVersion: number; close: () => void }) {
 	const { t } = useTranslation();
 	const [history, setHistory] = useState<DecisionHistory>();
 	const [error, setError] = useState("");
@@ -71,12 +71,12 @@ function History({ id, dataVersion, close }: { id: string; dataVersion: number; 
 						{history.history.map((item) => (
 							<li
 								key={item.id}
-								aria-current={documentIdsEqual(item.id, history.id) ? "step" : undefined}
+								aria-current={decisionIdsEqual(item.id, history.id) ? "step" : undefined}
 								className="relative pl-5"
 							>
 								<span
 									aria-hidden="true"
-									className={`absolute -left-1.5 top-1 h-3 w-3 rounded-full ring-4 ring-white dark:ring-gray-800 ${item.id === history.current ? "bg-emerald-500" : documentIdsEqual(item.id, history.id) ? "bg-blue-500" : "bg-gray-300"}`}
+									className={`absolute -left-1.5 top-1 h-3 w-3 rounded-full ring-4 ring-white dark:ring-gray-800 ${item.id === history.current ? "bg-emerald-500" : decisionIdsEqual(item.id, history.id) ? "bg-blue-500" : "bg-gray-300"}`}
 								/>
 								<div className="flex flex-wrap items-center gap-2">
 									<span className={secondary + " font-mono"}>{item.id}</span>
@@ -107,7 +107,7 @@ function History({ id, dataVersion, close }: { id: string; dataVersion: number; 
 						<div className="mt-5 space-y-2 border-t border-gray-200 pt-4 text-sm dark:border-gray-700">
 							<h4 className="font-semibold">{t("Related tasks")}</h4>
 							{history.tasks.map((task) => (
-								<RelatedTask key={task.id} task={task}/>
+								<RelatedTask key={task.id} task={task} />
 							))}
 						</div>
 					)}
@@ -175,9 +175,14 @@ export default function DecisionsPage({ docs, isLoading, dataVersion, dateFormat
 		<div className="mx-auto max-w-7xl space-y-5 p-4 text-gray-900 sm:p-8 dark:text-gray-100">
 			<header className="flex flex-wrap items-center justify-between gap-3">
 				<h2 className="text-2xl font-bold tracking-tight">{t("Decisions")}</h2>
-				<Link className={primary} to="/documentation/new?type=decision">
-					+ {t("New decision")}
-				</Link>
+				<div className="flex items-center gap-3">
+					<Link className={link + " text-sm"} to="/archive?category=decisions">
+						{t("Archived")}
+					</Link>
+					<Link className={primary} to="/decisions/new">
+						+ {t("New decision")}
+					</Link>
+				</div>
 			</header>
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex flex-wrap gap-1" role="group" aria-label={t("Decision status")}>
@@ -229,11 +234,11 @@ export default function DecisionsPage({ docs, isLoading, dataVersion, dateFormat
 						</div>
 					)}
 					{visible.map((doc) => {
-						const isSelected = !!history && documentIdsEqual(history, doc.id);
-						const canReplace = doc.decisionStatus !== "superseded" || !doc.supersededBy;
+						const isSelected = !!history && decisionIdsEqual(history, doc.id);
+						const canReplace = doc.decisionStatus !== "superseded" && !doc.supersededBy;
 						return (
 							<article
-								key={doc.path ?? doc.id}
+								key={doc.id + ":" + doc.path}
 								className={`space-y-3 p-5 first:rounded-t-xl last:rounded-b-xl ${isSelected ? "bg-blue-50/50 dark:bg-blue-900/20" : ""}`}
 							>
 								<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -283,7 +288,7 @@ export default function DecisionsPage({ docs, isLoading, dataVersion, dateFormat
 											{t("Reject")}
 										</button>
 									)}
-									{canReplace && (
+									{canReplace && doc.decisionStatus !== "rejected" && (
 										<button
 											type="button"
 											disabled={busy}
@@ -318,7 +323,14 @@ export default function DecisionsPage({ docs, isLoading, dataVersion, dateFormat
 										>
 											<option value="">{t("Select replacement decision")}</option>
 											{docs
-												.filter((d) => d.type === "decision" && !d.archived && !documentIdsEqual(d.id, doc.id))
+												.filter(
+													(d) =>
+														d.type === "decision" &&
+														!d.archived &&
+														d.decisionStatus !== "rejected" &&
+														!!decisionReferenceKey(d.id) === !!decisionReferenceKey(doc.id) &&
+														!decisionIdsEqual(d.id, doc.id),
+												)
 												.map((d) => (
 													<option key={d.id} value={d.id}>
 														{d.id} · {d.title}

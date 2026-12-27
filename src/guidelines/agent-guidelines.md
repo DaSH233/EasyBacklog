@@ -59,7 +59,7 @@ remains fully synchronized and up-to-date.
 - Markdown task files live under **`backlog/tasks/`** (drafts under **`backlog/drafts/`**)
 - Files are named: `task-<id> - <title>.md` (e.g., `task-42 - Add GraphQL resolver.md`)
 - Project documentation is in **`backlog/docs/`**
-- Long-term architectural choices can be recorded as ordinary documents under **`backlog/docs/decisions/`**
+- Long-term architectural choices can be recorded as independent decisions under **`backlog/decisions/`**
 
 ### 🔧 **ACTING** (How to change things)
 
@@ -781,12 +781,12 @@ backlog doc delete doc-1
 #### Key Rules
 
 - Document paths are relative to `backlog/docs/`; absolute paths and `..` traversal are rejected.
-- Supported document types are `readme`, `guide`, `specification`, `other`, and `decision`. On creation, omitting content uses the selected type's template (default type `other`). Pass an empty string for a blank body. Updates preserve omitted content.
-- Find shared decisions with `backlog decision list --status accepted --search "topic"`. Read `backlog decision view doc-1` and `backlog decision history doc-1` to check replacements and related tasks.
-- Start a proposal with `backlog decision create "Title"` or `backlog task promote-answer TASK-123 1`. Repeating promotion returns the linked decision. Link an existing decision with `backlog task edit TASK-123 --add-doc doc-1`.
-- For a confirmed choice, use `backlog decision accept doc-1`, `backlog decision reject doc-1` or `backlog decision supersede doc-1 --by doc-2`. The last command changes only the older decision.
-- Create shared decisions with `backlog doc create "Title" --type decision`. Omit content for the template. Use `backlog doc update doc-1 --status accepted` to change only the status. The choices are `proposed` (default), `accepted`, `rejected`, and `superseded`. MCP document tools use `decisionStatus`. Changing to a different type clears this status. Use `backlog doc update doc-1 --superseded-by doc-2` to link an older decision to its successor. The link reserves the successor ID even after deletion. Local tasks and drafts, including archived records, also reserve document IDs explicitly listed as `doc-N` in `documentation` or legacy `references`.
-- Attach documents and decisions by ID, local files by project-relative path and external documentation by HTTP(S) URL. Keep issue and PR links in `references`. Review `backlog task normalize-docs <id> --preview --json` before applying a legacy conversion with `--expected-impact <revision>`.
+- Supported document types are `readme`, `guide`, `specification`, and `other`. The `decision` type remains supported for legacy documents. On creation, omitting content uses the selected type's template (default type `other`). Pass an empty string for a blank body. Updates preserve omitted content.
+- Find shared decisions with `backlog decision list --status accepted --search "topic"`. Read `backlog decision view decision-1` and `backlog decision history decision-1` to check replacements and related tasks.
+- Start a proposal with `backlog decision create "Title"` or `backlog task promote-answer TASK-123 1`. Repeating promotion returns the linked decision. Link an existing decision with `backlog task edit TASK-123 --add-decision decision-1`.
+- For a confirmed choice, use `backlog decision accept decision-1`, `backlog decision reject decision-1` or `backlog decision supersede decision-1 --with decision-2`. The last command changes only the older decision.
+- Store decisions in `backlog/decisions/`. Update sections with `backlog decision edit decision-1 --context "Background" --decision "Choice"`. Review `backlog decision migrate --preview --json` before converting legacy decision documents with `--expected-impact <revision>`.
+- Attach decisions in `decisions` by `decision-N` and documents in `documentation` by `doc-N`, local files by project-relative path and external documentation by HTTP(S) URL. Keep issue and PR links in `references`. Review `backlog task normalize-docs <id> --preview --json` before applying a legacy conversion with `--expected-impact <revision>`.
 - Document IDs are global across the entire docs tree, including nested subfolders.
 - Archiving moves a document's file unchanged to the same relative path under `backlog/archive/docs/`. The ID stays reserved, so no new document receives it. An archived document leaves lists and search, stays viewable (`backlog doc view`, `document_view`), and is read-only: an update fails until it is restored.
 - Restoring moves the archived file back, unchanged, to the same relative path under `backlog/docs/`. The document keeps its ID and can be updated again.

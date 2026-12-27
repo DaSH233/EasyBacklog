@@ -85,6 +85,6 @@ export async function loadProjectOverview(core: Core) {
 		core.filesystem.listDrafts(),
 		corpus.config?.filesystemOnly ? "" : core.gitOps.getCurrentBranch().catch(() => ""),
 	]);
-	return { ...computeProjectOverview(corpus, store.getDocuments(), drafts), branch };
+	return { ...computeProjectOverview(corpus, await core.allDecisions(), drafts), branch };
 }
 export type ProjectOverviewData = Awaited<ReturnType<typeof loadProjectOverview>>;

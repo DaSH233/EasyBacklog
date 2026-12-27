@@ -406,8 +406,8 @@ Use `backlog browser --help` for browser startup options. For a background proce
 | Create doc | `backlog doc create "API Guidelines"` |
 | Create with path | `backlog doc create "Setup Guide" -p guides/setup` |
 | Create with type | `backlog doc create "Architecture" -t guide` |
-| Create a decision with a template | `backlog doc create "Database choice" --type decision` |
-| Change only the decision status | `backlog doc update doc-1 --status accepted` |
+| Create a decision with a template | `backlog decision create "Database choice"` |
+| Change only the decision status | `backlog decision accept decision-1` |
 | Update content | `backlog doc update doc-1 --content "Updated markdown"` |
 | Update metadata/path | `backlog doc update doc-1 --title "Setup Handbook" -t guide --tags setup,runbook -p guides` |
 | List docs | `backlog doc list` |
@@ -418,8 +418,8 @@ Use `backlog browser --help` for browser startup options. For a background proce
 | Delete doc | `backlog doc delete doc-1` (archived documents only; no prompt; removes the file but linked IDs stay reserved) |
 
 - Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree.
-- Create and move documents, including decisions, in visible directories. Paths like `v1.1` and `.` work. Hidden subdirectories like `guides/.hidden` cannot be indexed and are rejected before writing.
-- Store attachments in `documentation` as document IDs (including decisions), project-relative file paths or HTTP(S) URLs. Keep issues and PRs in `references`. A document ID survives moves and archival.
+- Create and move documents in visible directories. Paths like `v1.1` and `.` work. Hidden subdirectories like `guides/.hidden` cannot be indexed and are rejected before writing.
+- Store attachments in `documentation` as document IDs, project-relative file paths or HTTP(S) URLs. Keep issues and PRs in `references`. A document ID survives moves and archival.
 - Older spellings such as `#DOC-01`, legacy document references and uniquely matched document paths are recognized on read. To migrate one active task or draft, compare `before` and `after` from `task normalize-docs <id> --preview --json`, then supply its `revision` to `--expected-impact`. Preview again if the record or conversion changed. No other record is updated.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The created output includes the persisted docs-relative file path, such as `backlog/docs/guides/doc-1 - New-Guide.md`.
 - Use `backlog doc update doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-t/--type`, `--tags`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
@@ -431,42 +431,37 @@ Use `backlog browser --help` for browser startup options. For a background proce
 
 Document updates automatically keep unknown top-level YAML frontmatter keys, including their written values and comments. No configuration is needed. If preserving a YAML reference would break it or prevent applying a change to a Backlog-owned field, the save fails with a clear error and leaves the file and path unchanged. For example, `owner: *name` refers to the value marked with `&name`; edit that reference or its anchor in the file before trying again.
 
-### Decision documents
-
-Use `--type decision` for a choice shared across tasks. With no `--content`, creation fills in Background, Alternatives, Decision, Rationale, Consequences, and Related tasks. Providing content uses your Markdown instead. The web editor inserts the template in the current interface language when you select Decision record with an empty body.
-
-Use `--status proposed|accepted|rejected|superseded` on create or update. New decisions default to `proposed`. The status is stored in `decision_status` in the Markdown frontmatter. `doc list --plain` and `doc search` show it. Updating only the status preserves the body. Changing an existing document to a decision preserves its text and ID. Changing it to another type removes the decision status. Other types do not accept `--status`.
-
-Use `backlog doc update doc-1 --superseded-by doc-2` to set the older decision to `superseded` and store the replacement ID in `superseded_by`. The new decision must exist and be active. Self-links and cycles are rejected. An empty string clears the link and leaves the status alone. Leaving the superseded state or changing the document type also clears the link. The web view derives reverse links from active decisions. If a replacement is deleted, its ID stays reserved while an active or archived decision still names it in `superseded_by`.
-
 ### Reviewing decisions
 
-The Decisions page (`/decisions`), `backlog decision` and the document commands share the same Markdown documents and `doc-…` IDs. Use the IDs returned by your project in place of these examples.
+Use the Decisions page (`/decisions`) or the commands below. Each record has a stable `decision-N` ID and a Markdown file in `backlog/decisions/`. Its four sections are Context, Decision, Consequences and Alternatives.
 
-```bash
-backlog decision list --status accepted --search "UTC" --json
-backlog decision view doc-1
-backlog decision create "Use UTC for exports"
-backlog decision accept doc-2
-backlog decision supersede doc-1 --by doc-2
-backlog decision history doc-1
+```sh
+backlog decision create "Use UTC for exports" --context "Reports cross time zones" --decision "Store UTC timestamps"
+backlog decision edit decision-1 --consequences "Convert timestamps on display"
+backlog decision view decision-1
+backlog decision accept decision-1
+backlog decision list --status accepted --search UTC --json
+backlog task edit TASK-1 --add-decision decision-1
+backlog decision create "Export ISO timestamps"
+backlog decision supersede decision-1 --with decision-2
+backlog decision history decision-1
 ```
 
-- `list` searches active decisions by ID, title, body, tags and source task. `history` follows replacements in both directions, shows tasks linked to the selected record and reports a current decision only if the final record is accepted and active. A missing replacement is reported explicitly.
-- `create` starts a proposal. Supply `--content` to replace the template. Use `accept`, `reject` or `supersede … --by …` only for an explicitly confirmed choice. Superseding a record leaves the replacement's status unchanged.
-- `backlog task promote-answer TASK-1 2` creates a proposal from the second question and its recorded answer. Optional `--title` and `--decision` override the suggested text. The source question stays intact. Repeating the operation returns the existing decision, even if archived.
-- To associate an existing decision, use `backlog task create "Update exports" --doc doc-2` or `backlog task edit TASK-1 --add-doc doc-2`. Use the decision's document ID in `documentation`. Explicit `doc-N` attachments and legacy references in local tasks and drafts, including archived records, reserve that number even after the document is deleted.
-- These decision commands and `task promote-answer` support `--json`. Read commands also support `--plain`.
+- New decisions default to `proposed`. Use `accept`, `reject` or `supersede` for a confirmed change. Using an existing replacement preserves its status. To create an accepted replacement in one step, use `backlog decision supersede decision-1 "New title" --decision "New choice"`. Rejected decisions cannot participate in a replacement. History identifies the current decision only when the final record is accepted and active.
+- `backlog task promote-answer TASK-1 2` proposes the second answer. Optional `--title` and `--decision` override the suggested text. Repeating promotion returns the same record, even after archival.
+- Tasks and drafts store IDs in `decisions`. Use `--decision` to set the list, `--add-decision` and `--remove-decision` for individual links, or `--clear-decisions` to detach all.
+- Use `backlog decision archive decision-1` to move a record to `backlog/archive/decisions/`, `list --archived` to find it, and `restore decision-1` to return it. `delete decision-1` permanently deletes an archived decision and removes structured links from local tasks, drafts and replacement chains.
 
 ### Migrating legacy decision records
 
-The current `decision` commands operate on decision documents. Legacy standalone IDs and `/decisions/<legacy-id>` links do not resolve to new documents. Preserve the original status when migrating a shared decision.
+Existing standalone records work in place. Older documents with `type: decision` remain readable by document ID and can still be edited with document commands. Upgrading alone does not move them.
 
-```bash
-backlog doc create "Database choice" --path decisions --type decision --status accepted --content "Original Markdown here"
+```sh
+backlog decision migrate --preview --json
+backlog decision migrate --expected-impact <revision>
 ```
 
-Upgrading does not migrate or delete legacy files under `backlog/decisions/` or `backlog/archive/decisions/`. To migrate a record, copy its full body into a document and include its original ID, date, and status in that body. Use the document ID returned by `doc create`; update task documentation entries, body references, and old `/decisions/...` links to the replacement. Archive the replacement with `backlog doc archive <document-id>` if the original was archived. Verify the content and references before removing any legacy files. The `decision` task prefix remains reserved to prevent old IDs from being reused as task IDs.
+Review the preview's `mapping` and `tasks` and substitute the returned `revision` in the second command. If the plan changes, preview again. Applying converts active and archived decision documents, removes the converted source files, updates structured task and draft links and maps replacements. Original document IDs and paths are saved as aliases, so existing links such as `/documentation/doc-1` continue to resolve. The read commands `backlog doc view doc-1` and `document_view` also follow the alias. Use the decision ID and decision commands for further changes. Free-form Markdown stays linked through these aliases. A document and a decision with the same numeric suffix may refer to different records.
 
 ## Agent Instructions
 

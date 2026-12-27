@@ -787,7 +787,7 @@ export class ContentStore {
 	private checkLinkedRecords(epoch: number): WatchHandle {
 		let folders = new Map<string, { stamp: string; entries: Awaited<ReturnType<typeof readEntries>> }>();
 		const readEntries = (path: string) => readdir(path, { withFileTypes: true });
-		const scan = async (roots: string[], recursive: boolean, currentFolders: typeof folders) => {
+		const scan = async (roots: string[], recursive: boolean, currentFolders: typeof folders, allFiles = false) => {
 			const visited = new Set<string>();
 			const versions: string[] = [];
 			const walk = async (path: string, linked: boolean) => {
@@ -816,20 +816,22 @@ export class ContentStore {
 					}
 				}
 			};
-			for (const root of roots) await walk(root, false);
+			for (const root of roots) await walk(root, allFiles);
 			return versions.sort().join("\n");
 		};
 		let tasks: string | undefined;
 		let documents: string | undefined;
+		let decisions: string | undefined;
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout>;
 		const check = async () => {
 			try {
 				if (!this.initialized) return;
 				const currentFolders: typeof folders = new Map();
-				const [nextTasks, nextDocuments] = await Promise.all([
+				const [nextTasks, nextDocuments, nextDecisions] = await Promise.all([
 					scan([this.filesystem.tasksDir, ...(await this.filesystem.getArchivedTaskDirs())], false, currentFolders),
 					scan([this.filesystem.docsDir], true, currentFolders),
+					scan([this.filesystem.decisionsDir, this.filesystem.archiveDecisionsDir], false, currentFolders, true),
 				]);
 				if (stopped || !this.isRootWatcherCurrent(epoch)) return;
 				if (tasks !== nextTasks) await this.refreshLocalTaskCorpus();
@@ -838,6 +840,8 @@ export class ContentStore {
 				folders = currentFolders;
 				tasks = nextTasks;
 				documents = nextDocuments;
+				if (decisions !== undefined && decisions !== nextDecisions) this.notify("documents");
+				decisions = nextDecisions;
 			} catch (error) {
 				if (process.env.DEBUG) console.warn("Could not check linked records", error);
 			} finally {

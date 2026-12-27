@@ -1,4 +1,5 @@
 import { ARCHIVED_DOCUMENT_NOTICE } from "../../core/backlog.ts";
+import { stripDecisionSectionMarkers } from "../../markdown/structured-sections.ts";
 import type { Document } from "../../types/index.ts";
 import { formatUtcDateForDisplay } from "../../utils/utc-date-display.ts";
 import type { CallToolResult } from "../types.ts";
@@ -14,7 +15,7 @@ function buildDocumentText(document: Document, options?: { includeContent?: bool
 	const lines: string[] = [
 		// The same line the CLI prints above an archived document.
 		...(document.archived ? [ARCHIVED_DOCUMENT_NOTICE, ""] : []),
-		`Document ${document.id} - ${document.title}`,
+		`${document.id.toLowerCase().startsWith("decision-") ? "Decision" : "Document"} ${document.id} - ${document.title}`,
 		`Type: ${document.type}`,
 		...(document.supersededBy ? [`Superseded by: ${document.supersededBy}`] : []),
 		...(document.decisionStatus ? [`Decision status: ${document.decisionStatus}`] : []),
@@ -31,7 +32,10 @@ function buildDocumentText(document: Document, options?: { includeContent?: bool
 
 	if (options?.includeContent !== false) {
 		lines.push("");
-		lines.push(document.rawContent && document.rawContent.trim().length > 0 ? document.rawContent : "(empty document)");
+		const content = document.id.toLowerCase().startsWith("decision-")
+			? stripDecisionSectionMarkers(document.rawContent)
+			: document.rawContent;
+		lines.push(content?.trim() ? content : "(empty document)");
 	}
 
 	return lines.join("\n");

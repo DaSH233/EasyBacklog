@@ -7,7 +7,7 @@ import {
 	listDecisions,
 	readDecision,
 } from "../../core/decisions.ts";
-import { DECISION_STATUSES } from "../../types/index.ts";
+import { DECISION_STATUSES, type DecisionInput } from "../../types/index.ts";
 import { BacklogToolError, runCoreOperation } from "../errors/mcp-errors.ts";
 import type { McpServer } from "../server.ts";
 import type { CallToolResult } from "../types.ts";
@@ -30,7 +30,7 @@ export function registerDecisionTools(server: McpServer) {
 		const inputSchema: JsonSchema = { type: "object", properties, required, additionalProperties: false };
 		server.addTool(
 			createSimpleValidatedTool<T>(
-				{ name, description, inputSchema, annotations: { readOnlyHint, destructiveHint: false } },
+				{ name, description, inputSchema, annotations: { readOnlyHint, destructiveHint: name === "decision_delete" } },
 				inputSchema,
 				async (args) => {
 					try {
@@ -45,29 +45,58 @@ export function registerDecisionTools(server: McpServer) {
 	}
 	add(
 		"decision_list",
-		"List active decisions. Filter by status or search ID, title, body, tags and source task.",
-		{ status: { type: "string", enum: [...DECISION_STATUSES] }, search: { type: "string" } },
+		"List active decisions, or archived decisions with archived=true. Filter by status or search ID, title, body, tags and source task.",
+		{
+			status: { type: "string", enum: [...DECISION_STATUSES] },
+			search: { type: "string" },
+			archived: { type: "boolean" },
+		},
 		[],
 		true,
-		async ({ status, search }: { status?: string; search?: string }) =>
-			text((await listDecisions(server, status, search)).map(decisionLine).join("\n") || "No decisions found."),
+		async ({ status, search, archived }: { status?: string; search?: string; archived?: boolean }) =>
+			text(
+				(await listDecisions(server, status, search, archived)).map(decisionLine).join("\n") || "No decisions found.",
+			),
 	);
 	add(
 		"decision_view",
-		"Read one decision document and its source question.",
+		"Read one decision and its source question.",
 		{ id },
 		["id"],
 		true,
 		async ({ id }: { id: string }) => formatDocumentCallResult(await readDecision(server, id)),
 	);
+	const sections: Record<string, JsonSchema> = { status: { type: "string", enum: [...DECISION_STATUSES] } };
+	for (const key of ["context", "decision", "consequences", "alternatives"])
+		sections[key] = { type: "string", preserveWhitespace: true };
+	add(
+		"decision_edit",
+		"Update independent decision sections, status or replacement.",
+		{ id, title, ...sections, supersededBy: { type: "string" }, expectedRevision: id },
+		["id"],
+		false,
+		async (args: DecisionInput & { id: string }) => formatDocumentCallResult(await server.editDecision(args.id, args)),
+	);
+	for (const op of ["archive", "restore", "delete"] as const) {
+		add(
+			`decision_${op}`,
+			`${op} an independent decision.`,
+			{ id, expectedRevision: id },
+			["id"],
+			false,
+			async ({ id, expectedRevision }: { id: string; expectedRevision?: string }) =>
+				op === "delete"
+					? text(JSON.stringify(await server.deleteDecision(id, expectedRevision)))
+					: formatDocumentCallResult(await server.moveDecision(id, op === "archive", expectedRevision)),
+		);
+	}
 	add(
 		"decision_create",
 		"Create a proposed decision. Omit content to use the decision template.",
-		{ title, content: { type: "string", preserveWhitespace: true } },
+		{ ...sections, title, content: { type: "string", preserveWhitespace: true } },
 		["title"],
 		false,
-		async ({ title, content }: { title: string; content?: string }) =>
-			formatDocumentCallResult(await server.createDocumentFromInput({ title, content, type: "decision" })),
+		async (input: DecisionInput) => formatDocumentCallResult(await server.createDecisionFromInput(input)),
 	);
 	add(
 		"decision_history",
@@ -82,8 +111,8 @@ export function registerDecisionTools(server: McpServer) {
 		add(
 			`decision_${action}`,
 			replacement
-				? "Mark id superseded by another decision document (by)."
-				: `${action === "accept" ? "Accept" : "Reject"} a decision document.`,
+				? "Mark id superseded by another decision (by)."
+				: `${action === "accept" ? "Accept" : "Reject"} a decision.`,
 			replacement ? { id, by: id } : { id },
 			replacement ? ["id", "by"] : ["id"],
 			false,

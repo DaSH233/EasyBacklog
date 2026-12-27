@@ -1,5 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Task } from "../types/index.ts";
+import { decisionReferenceKey } from "../utils/decision-id.ts";
 import { documentIdKey, documentReferenceKey } from "../utils/document-id.ts";
 
 type RecordIdentity = { id: string; title: string };
@@ -11,7 +12,7 @@ export function buildRecordLinkIndex(docs: RecordIdentity[]): RecordLinkIndex {
 	const index: RecordLinkIndex = new Map();
 	const seen = new Set<string>();
 	for (const record of docs) {
-		const key = documentIdKey(record.id);
+		const key = decisionReferenceKey(record.id) ?? documentIdKey(record.id);
 		if (!key) continue;
 		if (seen.has(key)) {
 			index.delete(key);
@@ -24,7 +25,7 @@ export function buildRecordLinkIndex(docs: RecordIdentity[]): RecordLinkIndex {
 }
 
 function matches(value: string) {
-	return Array.from(value.matchAll(/#?doc-[0-9]+/gi))
+	return Array.from(value.matchAll(/#?(?:doc|decision)-[0-9]+/gi))
 		.filter((match) => {
 			const start = match.index;
 			const end = start + match[0].length;
@@ -38,8 +39,8 @@ function matches(value: string) {
 			return {
 				start: match.index,
 				text: match[0],
-				key: documentIdKey(id) as string,
-				route: "documentation",
+				key: (decisionReferenceKey(id) ?? documentIdKey(id)) as string,
+				route: decisionReferenceKey(id) ? "decisions" : "documentation",
 			};
 		});
 }
@@ -76,7 +77,10 @@ export function createRecordLinkPlugin(index: RecordLinkIndex) {
 
 /** Fast candidate check before expanding deferred task sections or constructing an AST. */
 export function couldMentionDocument(text: string | undefined, key: string) {
-	return text?.match(/doc-\d+/gi)?.some((id) => documentIdKey(id) === key) ?? false;
+	return (
+		text?.match(/(?:doc|decision)-\d+/gi)?.some((id) => (decisionReferenceKey(id) ?? documentIdKey(id)) === key) ??
+		false
+	);
 }
 
 export function taskMentionsDocument(task: Task, key: string, parse = fromMarkdown) {
@@ -101,7 +105,9 @@ export function taskMentionsDocument(task: Task, key: string, parse = fromMarkdo
 }
 
 export function explicitlyReferencesDocument(task: Task, key: string) {
-	return [...(task.references ?? task.rowSummary?.decisionReferences ?? []), ...(task.documentation ?? [])].some(
-		(ref) => documentReferenceKey(ref) === key,
-	);
+	return [
+		...(task.references ?? task.rowSummary?.decisionReferences ?? []),
+		...(task.documentation ?? []),
+		...(task.decisions ?? []),
+	].some((ref) => (decisionReferenceKey(ref) ?? documentReferenceKey(ref)) === key);
 }

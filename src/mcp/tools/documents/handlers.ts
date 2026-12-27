@@ -55,7 +55,7 @@ export class DocumentHandlers {
 	}
 
 	private async loadDocumentOrThrow(id: string): Promise<Document> {
-		const document = await this.core.getDocument(id);
+		const document = await this.core.readDocumentLink(id);
 		if (!document) {
 			throw new BacklogToolError(documentNotFoundMessage(id), "DOCUMENT_NOT_FOUND");
 		}

@@ -1,5 +1,6 @@
 import { taskWithDetails } from "../markdown/task-body.ts";
 import { isWorkingCopyTask, type Task } from "../types/index.ts";
+import { decisionIndex, decisionReferenceKey } from "../utils/decision-id.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { fromAnswer } from "../utils/document-decision.ts";
 import { documentReferenceKey } from "../utils/document-id.ts";
@@ -138,14 +139,37 @@ export async function loadTaskDetail(
 ): Promise<TaskDetail> {
 	const detail = toTaskDetail(task, await loadTaskCorpus(core, options));
 	const questions = isWorkingCopyTask(task) && detail.questions?.some((q) => q.answer);
-	const values = [...(task.documentation ?? []), ...(task.references ?? [])];
+	const values = [...(task.documentation ?? []), ...(task.references ?? []), ...(task.decisions ?? [])];
 	if (values.length || questions) {
 		const { docs, resolve } = await attachmentLibrary(core, values, questions);
-		const links = values.map(resolve).filter((link) => link.ambiguous || link.key);
+		const native =
+			questions ||
+			values.some(
+				(value) =>
+					decisionReferenceKey(value) ||
+					documentReferenceKey(value) ||
+					value.includes("decisions/") ||
+					value.includes("docs/"),
+			)
+				? (await Promise.all([core.filesystem.listDecisions(), core.filesystem.listDecisions(true)])).flat()
+				: [];
+		const decisions = decisionIndex(native, core.filesystem.backlogDirName);
+		const links = values
+			.map((value): DocumentLink => {
+				const match = decisions(value);
+				if (match === null) return { value, ambiguous: true };
+				if (!match)
+					return decisionReferenceKey(value)
+						? { value, key: decisionReferenceKey(value) ?? undefined, missing: true }
+						: resolve(value);
+				const { id, title, type, decisionStatus, archived } = match;
+				return { value, key: id, document: { id, title, type, decisionStatus, archived } };
+			})
+			.filter((link) => link.ambiguous || link.key);
 		if (links.length) detail.documentLinks = links;
 		if (questions)
 			detail.questions = detail.questions?.map((q) => {
-				const matches = docs.filter((doc) => fromAnswer(doc, task, q));
+				const matches = [...docs, ...native].filter((doc) => fromAnswer(doc, task, q));
 				return matches.length === 1 ? { ...q, decisionId: matches[0]?.id } : q;
 			});
 	}

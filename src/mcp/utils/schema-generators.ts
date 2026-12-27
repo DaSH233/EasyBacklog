@@ -231,6 +231,11 @@ export function generateTaskCreateSchema(config: BacklogConfig): JsonSchema {
 				},
 				description: "Reference URLs or file paths related to this task",
 			},
+			decisions: {
+				type: "array",
+				items: { type: "string", minLength: 1 },
+				description: "Attached decision IDs (decision-1)",
+			},
 			documentation: {
 				type: "array",
 				items: {
@@ -396,6 +401,11 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 				},
 				description: "Remove reference URLs or file paths",
 			},
+			decisions: {
+				type: "array",
+				items: { type: "string", minLength: 1 },
+				description: "Attached decision IDs (decision-1)",
+			},
 			documentation: {
 				type: "array",
 				items: {
@@ -404,6 +414,8 @@ export function generateTaskEditSchema(config: BacklogConfig): JsonSchema {
 				},
 				description: "Set document IDs (doc-1), HTTP(S) URLs or project-relative paths (replaces existing)",
 			},
+			addDecisions: { type: "array", items: { type: "string", minLength: 1 }, description: "Attach decision IDs" },
+			removeDecisions: { type: "array", items: { type: "string", minLength: 1 }, description: "Detach decision IDs" },
 			addDocumentation: {
 				type: "array",
 				items: {

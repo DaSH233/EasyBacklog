@@ -91,7 +91,7 @@ export default function TaskQuestions({ questions, dateFormat, readOnly, busy, o
 						)}
 				{question.answer &&
 					(docId ? (
-						<a className={button} href={`/documentation/${encodeURIComponent(docId)}`}>
+						<a className={button} href={`/decisions/${encodeURIComponent(docId)}`}>
 							{t("Decision record")} · {docId} →
 						</a>
 					) : (

@@ -1,7 +1,8 @@
 import { basename } from "node:path";
 import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import type { Core } from "../index.ts";
-import { documentIdKey, documentReferenceKey } from "./document-id.ts";
+import { decisionReferenceKey } from "./decision-id.ts";
+import { documentReferenceKey } from "./document-id.ts";
 import { extractIdFromFilename, generateNextId } from "./prefix-config.ts";
 
 /**
@@ -33,14 +34,20 @@ const DOCUMENT_FOLDERS = [DEFAULT_DIRECTORIES.DOCS, DEFAULT_DIRECTORIES.ARCHIVE_
  * @param core Core instance for filesystem and git operations
  * @returns Promise<string> Next available document ID (e.g., "doc-001")
  */
-export async function generateNextDocId(core: Core): Promise<string> {
+async function generateRecordId(core: Core, prefix: "doc" | "decision"): Promise<string> {
+	const native = prefix === "decision";
 	const config = await core.filesystem.loadConfig();
 	// Load local documents
 	const unreadableFiles: string[] = [];
-	const docs = [
-		...(await core.filesystem.listDocuments(unreadableFiles)),
-		...(await core.filesystem.listArchivedDocuments(unreadableFiles)),
-	];
+	const docs = native
+		? [
+				...(await core.filesystem.listDecisions(false, unreadableFiles)),
+				...(await core.filesystem.listDecisions(true, unreadableFiles)),
+			]
+		: [
+				...(await core.filesystem.listDocuments(unreadableFiles)),
+				...(await core.filesystem.listArchivedDocuments(unreadableFiles)),
+			];
 	const allIds: string[] = [];
 
 	// Skip remote operations if disabled
@@ -66,15 +73,15 @@ export async function generateNextDocId(core: Core): Promise<string> {
 		// Load files from all branches in parallel
 		const branchFilePromises = branches.map(async (branch) => {
 			const files: string[] = [];
-			for (const folder of DOCUMENT_FOLDERS) {
+			for (const folder of native ? ["decisions", "archive/decisions"] : DOCUMENT_FOLDERS) {
 				files.push(...(await core.gitOps.listFilesInTree(branch, `${backlogDir}/${folder}`)));
 			}
 			return files
 				.map((file) => {
 					const relative = file.startsWith(`${backlogDir}/`) ? file.slice(backlogDir.length + 1) : file;
 					if (relative.split("/").some((part) => part.startsWith("."))) return null;
-					const match = basename(file).match(/doc-(\d+)/);
-					return match ? `doc-${match[1]}` : null;
+					const match = basename(file).match(native ? /decision-(\d+)/i : /doc-(\d+)/i);
+					return match ? `${prefix}-${match[1]}` : null;
 				})
 				.filter((id): id is string => id !== null);
 		});
@@ -90,17 +97,25 @@ export async function generateNextDocId(core: Core): Promise<string> {
 		}
 	}
 
-	allIds.push(...occupiedLocalIds(docs, unreadableFiles, "doc"));
+	allIds.push(...occupiedLocalIds(docs, unreadableFiles, prefix));
 	// An archived or active decision may outlive its replacement. Never redirect
 	// its historical link to a newly created document reusing the same number.
 	for (const doc of docs) {
-		const replacement = doc.supersededBy && documentIdKey(doc.supersededBy);
+		const replacement =
+			doc.supersededBy && (native ? decisionReferenceKey(doc.supersededBy) : documentReferenceKey(doc.supersededBy));
 		if (replacement) allIds.push(replacement);
 	}
 
 	// An explicit doc-N reference can survive permanent deletion. Skip only
 	// numbers still referenced, so a distant reference cannot jump the sequence.
 	const referenced = new Set<string>();
+	if (!native)
+		for (const archived of [false, true]) {
+			for (const record of await core.filesystem.listDecisions(archived)) {
+				const key = record.legacyId && documentReferenceKey(record.legacyId);
+				if (key) referenced.add(key);
+			}
+		}
 	const groups = await Promise.all([
 		core.filesystem.listTasks({ summary: true }),
 		core.filesystem.listArchivedTasks({ summary: true }),
@@ -109,13 +124,16 @@ export async function generateNextDocId(core: Core): Promise<string> {
 	]);
 	for (const records of groups) {
 		for (const record of records) {
-			for (const ref of [...(record.references ?? []), ...(record.documentation ?? [])]) {
-				const key = documentReferenceKey(ref);
+			for (const ref of [...(record.references ?? []), ...(record.documentation ?? []), ...(record.decisions ?? [])]) {
+				const key = native ? decisionReferenceKey(ref) : documentReferenceKey(ref);
 				if (key) referenced.add(key);
 			}
 		}
 	}
-	let next = generateNextId(allIds, "doc", config?.zeroPaddedIds);
-	while (referenced.has(documentIdKey(next) ?? "")) next = generateNextId([next], "doc", config?.zeroPaddedIds);
+	let next = generateNextId(allIds, prefix, config?.zeroPaddedIds);
+	while (referenced.has(next.toLowerCase().replace(/-0+(?=\d)/, "-")))
+		next = generateNextId([next], prefix, config?.zeroPaddedIds);
 	return next.toLowerCase();
 }
+export const generateNextDocId = (core: Core) => generateRecordId(core, "doc");
+export const generateNextDecisionId = (core: Core) => generateRecordId(core, "decision");

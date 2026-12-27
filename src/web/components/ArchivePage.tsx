@@ -1,3 +1,4 @@
+import { ArchivedDecisions } from "./DecisionDetail";
 import { useArchiveDeletion } from "./ArchiveDeletion";
 import { useEffect, useState, useRef, type ComponentProps } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -11,6 +12,7 @@ const categories = {
 	tasks: "Tasks",
 	drafts: "Drafts",
 	documents: "Documents",
+	decisions: "Decisions",
 	milestones: "Milestones",
 } as const;
 type Category = keyof typeof categories;
@@ -71,7 +73,9 @@ export default function ArchivePage(props: ComponentProps<typeof TaskArchive>) {
 				aria-labelledby={`archive-tab-${category}`}
 				tabIndex={0}
 			>
-				{category === "tasks" ? (
+				{category === "decisions" ? (
+					<ArchivedDecisions />
+				) : category === "tasks" ? (
 					<TaskArchive {...props} />
 				) : (
 					<RecordArchiveList
@@ -90,7 +94,7 @@ function RecordArchiveList({
 	onRefreshData,
 	dateFormat,
 }: {
-	category: Exclude<Category, "tasks">;
+	category: Exclude<Category, "tasks" | "decisions">;
 	onRefreshData: () => Promise<void>;
 	dateFormat?: string;
 }) {

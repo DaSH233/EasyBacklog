@@ -944,7 +944,7 @@ describe("task detail routes", () => {
 		const container = await renderApp("/");
 		expect(window.location.pathname).toBe("/");
 		expect(container.querySelector("main h2")?.textContent).toBe("Project overview");
-		expect(container.querySelector("main a[href='/documentation/7']")?.textContent).toContain("Use UTC");
+		expect(container.querySelector("main a[href='/decisions/doc-7']")?.textContent).toContain("Use UTC");
 		expect(container.querySelector("main a[href='/tasks?needsFeedback=true']")).toBeTruthy();
 		const question = Array.from(container.querySelectorAll("main button")).find((element) =>
 			element.textContent?.includes("Which timezone?"),

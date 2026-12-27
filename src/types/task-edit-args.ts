@@ -22,6 +22,9 @@ export interface TaskEditArgs {
 	addReferences?: string[];
 	removeReferences?: string[];
 	documentation?: string[];
+	decisions?: string[];
+	addDecisions?: string[];
+	removeDecisions?: string[];
 	addDocumentation?: string[];
 	removeDocumentation?: string[];
 	modifiedFiles?: string[];

@@ -122,6 +122,10 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.removeReferences = removeReferences;
 	}
 
+	for (const field of ["decisions", "addDecisions", "removeDecisions"] as const) {
+		const values = sanitizeClearableStringArray(args[field]);
+		if (values) updateInput[field] = values;
+	}
 	const documentation = sanitizeClearableStringArray(args.documentation);
 	if (documentation) {
 		updateInput.documentation = documentation;

@@ -18,11 +18,18 @@ import {
 import { type GitBranchTip, type GitIndexEntry, GitOperations } from "../git/operations.ts";
 import { FrontmatterReferenceError, stringifyFrontmatter } from "../markdown/frontmatter.ts";
 import { parseTask } from "../markdown/parser.ts";
-import { assertSectionInputHasNoMarkerLines, assertValidChecklistMarks } from "../markdown/structured-sections.ts";
+import {
+	assertSectionInputHasNoMarkerLines,
+	assertValidChecklistMarks,
+	DECISION_SECTION_KEYS,
+	getDecisionSections,
+} from "../markdown/structured-sections.ts";
 import type { TaskRemovalPreview } from "../types/index.ts";
 import {
 	type AcceptanceCriterion,
 	type BacklogConfig,
+	type Decision,
+	type DecisionInput,
 	type DecisionSource,
 	DOCUMENT_TYPE_VALUES,
 	type Document,
@@ -43,6 +50,7 @@ import {
 } from "../types/index.ts";
 import { normalizeAcceptanceCriterionText, normalizeChecklistText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
+import { decisionIndex, decisionReferenceKey } from "../utils/decision-id.ts";
 import { documentDecisionStatus, fromAnswer } from "../utils/document-decision.ts";
 import {
 	documentIdKey,
@@ -62,7 +70,7 @@ import {
 import { openInEditor } from "../utils/editor.ts";
 import { entityIdKey, isAmbiguousIdError } from "../utils/entity-id.ts";
 import { findBacklogRoot } from "../utils/find-backlog-root.ts";
-import { generateNextDocId } from "../utils/id-generators.ts";
+import { generateNextDecisionId, generateNextDocId } from "../utils/id-generators.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import {
@@ -122,6 +130,7 @@ import { formatUtcTimestamp, parseStoredUtcDate } from "../utils/utc-timestamp.t
 import { moveWithoutReplacing } from "./archived-task-move.ts";
 import { migrateConfig, needsMigration } from "./config-migration.ts";
 import { ContentStore, type TaskCorpusSnapshot } from "./content-store.ts";
+import { decisionLinkChange, legacyDecision, migrationPlan, resolveDecision } from "./decisions.ts";
 import {
 	applyDuplicateTaskIdRepair,
 	type DuplicateRepairPlan,
@@ -263,7 +272,7 @@ function vacatedIdCleanupTargets(cleanup: VacatedIdCleanup): Task[] {
 }
 
 type LinkChange = (task: Task) => Task | null;
-type LinkTarget = { id: string; filePath?: string; kind?: "milestone" | "draft" };
+type LinkTarget = { id: string; filePath?: string; kind?: "milestone" | "draft" | "decision" };
 
 /** How many times a vacating operation re-takes its locks before giving up on a stable set. */
 const VACATED_ID_CLEANUP_LOCK_ATTEMPTS = 5;
@@ -849,6 +858,7 @@ export class Core {
 			}
 			try {
 				await searchService.ensureInitialized();
+				searchService.setDecisions(await this.fs.listDecisions());
 			} catch (error) {
 				if (
 					generation !== this.projectGeneration ||
@@ -1699,12 +1709,27 @@ export class Core {
 		return found;
 	}
 
+	/** Read-only aliases never participate in document edits, archive or deletion. */
+	async readDocumentLink(id: string): Promise<Document | Decision | null> {
+		const doc = await this.getDocument(id);
+		const key = documentIdKey(id);
+		if (doc || !key) return doc;
+		const records = (await Promise.all([this.fs.listDecisions(), this.fs.listDecisions(true)])).flat();
+		const alias = decisionIndex(records)(key);
+		if (alias === null) throw new RecordRefusedError(`Ambiguous migrated document ID: ${id}`);
+		return alias ?? null;
+	}
+
 	/** Show the stored file with a notice above archived documents. */
 	async getDocumentViewText(documentId: string): Promise<string | null> {
-		const document = await this.getDocument(documentId);
+		const document = await this.readDocumentLink(documentId);
 		if (!document) return null;
 
-		const content = await Bun.file(this.fs.documentFilePath(document)).text();
+		const path =
+			"legacyId" in document && document.legacyId
+				? this.fs.decisionFilePath(document)
+				: this.fs.documentFilePath(document);
+		const content = await Bun.file(path).text();
 		return document.archived ? `${ARCHIVED_DOCUMENT_NOTICE}\n\n${content}` : content;
 	}
 
@@ -2324,6 +2349,7 @@ export class Core {
 				dependencies: validDependencies,
 				references: attachments?.references ?? [],
 				documentation: attachments?.documentation ?? [],
+				decisions: attachments?.decisions ?? [],
 				modifiedFiles: normalizedModifiedFiles,
 				rawContent: input.rawContent ?? "",
 				createdDate,
@@ -2684,7 +2710,7 @@ export class Core {
 
 		await resolveDependencies();
 
-		let attachments: Pick<Task, "documentation" | "references"> | undefined;
+		let attachments: Pick<Task, "documentation" | "references" | "decisions"> | undefined;
 		if (input.attachmentRevision !== undefined) {
 			const preview = await previewAttachments(this, task);
 			if (preview.revision !== input.attachmentRevision) throw new RecordChangedError("Task", task.id);
@@ -4794,11 +4820,7 @@ export class Core {
 	}
 
 	/** The caller holds the allocation lock, including when checking a repeated promotion. */
-	private async allocateDocument(
-		input: DocumentCreateInput,
-		autoCommit?: boolean,
-		sourceQuestion?: DecisionSource,
-	): Promise<Document> {
+	private async allocateDocument(input: DocumentCreateInput, autoCommit?: boolean): Promise<Document> {
 		const title = input.title.trim();
 		if (!title) throw new Error("Title is required to create a document.");
 		const subPath = normalizeDocumentSubPath(input.path);
@@ -4810,7 +4832,7 @@ export class Core {
 			title,
 			type,
 			...(await this.decisionMetadata(id, type, input)),
-			...(sourceQuestion && { sourceQuestion }),
+
 			createdDate: formatUtcTimestamp(),
 			rawContent: input.content ?? documentTemplate(type),
 			...(tags && tags.length > 0 && { tags }),
@@ -4821,13 +4843,293 @@ export class Core {
 		return saved;
 	}
 
+	async allDecisions(strict = false): Promise<Decision[]> {
+		const problems: string[] = [];
+		const [active, archived, docs, old] = await Promise.all([
+			this.fs.listDecisions(false, problems),
+			this.fs.listDecisions(true, problems),
+			this.fs.listDocuments(problems),
+			this.fs.listArchivedDocuments(problems),
+		]);
+		if (strict && problems.length)
+			throw new RecordRefusedError(`Unreadable decision or document: ${problems.join(", ")}`);
+		const records = [
+			...active,
+			...archived,
+			...[...docs, ...old].filter((doc) => doc.type === "decision").map(legacyDecision),
+		];
+		if (strict) {
+			const resolve = decisionIndex(records);
+			const seen = new Set<string>();
+			for (const doc of [...docs, ...old]) {
+				const key = documentIdKey(doc.id);
+				if (!key) continue;
+				if (seen.has(key) && resolve(key)) throw new RecordRefusedError(`Ambiguous document ID: ${key}`);
+				seen.add(key);
+			}
+			for (const record of records)
+				if (
+					resolve(record.id) === null ||
+					(record.legacyId && (resolve(record.legacyId) !== record || seen.has(documentIdKey(record.legacyId) ?? "")))
+				)
+					throw new RecordRefusedError(`Ambiguous decision ID: ${record.id}`);
+		}
+		return records;
+	}
+
+	createDecisionFromInput(input: DecisionInput, autoCommit?: boolean) {
+		return this.withCreateLock(() => this.allocateDecision(input, autoCommit));
+	}
+	private async allocateDecision(input: DecisionInput, autoCommit?: boolean, sourceQuestion?: DecisionSource) {
+		if (typeof input.title !== "string" || !input.title.trim())
+			throw new RecordRefusedError("Decision title is required.");
+		const status = documentDecisionStatus("decision", input.status) ?? "proposed";
+		const date = formatUtcTimestamp();
+		const rawContent = input.content ?? "";
+		if (typeof rawContent !== "string") throw new RecordRefusedError("Invalid decision content.");
+		const sections = getDecisionSections(rawContent);
+		for (const key of DECISION_SECTION_KEYS)
+			if (input[key] !== undefined && typeof input[key] !== "string")
+				throw new RecordRefusedError(`Invalid decision section: ${key}`);
+		const id = await generateNextDecisionId(this);
+		const record: Decision = {
+			id,
+			title: input.title.trim(),
+			type: "decision",
+			date,
+			createdDate: date,
+			status,
+			decisionStatus: status,
+			sourceQuestion,
+			rawContent,
+			context: input.context ?? sections.context ?? "",
+			decision: input.decision ?? sections.decision ?? "",
+			consequences: input.consequences ?? sections.consequences ?? "",
+			alternatives: input.alternatives ?? sections.alternatives ?? "",
+		};
+		const saved = await this.fs.saveDecision(record);
+		if (await this.shouldAutoCommit(autoCommit))
+			await this.commitWrittenFile(`backlog: Add decision ${id}`, [], this.fs.decisionFilePath(saved));
+		return saved;
+	}
+
+	async supersedeWithNewDecision(id: string, input: DecisionInput) {
+		return this.withCreateLock(async () => {
+			const row = resolveDecision(await this.allDecisions(true), id);
+			assertRecordRevision("Decision", row, input.expectedRevision);
+			if (
+				!decisionReferenceKey(row.id) ||
+				row.archived ||
+				row.status === "rejected" ||
+				row.status === "superseded" ||
+				row.supersededBy
+			)
+				throw new RecordRefusedError("Choose an active proposed or accepted independent decision.");
+			if (input.status === "rejected") throw new RecordRefusedError("A rejected decision cannot be a replacement.");
+			const successor = await this.allocateDecision({ ...input, status: input.status ?? "accepted" }, false);
+			const path = this.fs.decisionFilePath(successor);
+			let superseded: Decision;
+			try {
+				superseded = await this.fs.saveDecision({
+					...row,
+					status: "superseded",
+					decisionStatus: "superseded",
+					supersededBy: successor.id,
+					updatedDate: formatUtcTimestamp(),
+				});
+			} catch (error) {
+				await unlink(path);
+				throw error;
+			}
+			if (await this.shouldAutoCommit())
+				await this.commitWrittenFile(`backlog: Supersede ${row.id} with ${successor.id}`, [], path, [
+					this.fs.decisionFilePath(row),
+				]);
+			return { superseded, successor, createdSuccessor: true };
+		});
+	}
+
+	editDecision(id: string, input: DecisionInput, autoCommit?: boolean) {
+		return this.withCreateLock(async () => {
+			const records = await this.allDecisions(true);
+			const row = resolveDecision(records, id);
+			if (!decisionReferenceKey(row.id))
+				throw new RecordRefusedError("Migrate this legacy document before editing its sections.");
+			assertRecordRevision("Decision", row, input.expectedRevision);
+			if (row.archived) throw new RecordRefusedError("Archived decisions are read-only.");
+			const next = { ...row };
+			if (input.title !== undefined) {
+				if (typeof input.title !== "string" || !input.title.trim())
+					throw new RecordRefusedError("Decision title is required.");
+				next.title = input.title.trim();
+			}
+			for (const key of DECISION_SECTION_KEYS) {
+				const value = input[key];
+				if (value === undefined) continue;
+				if (typeof value !== "string") throw new RecordRefusedError(`Invalid decision section: ${key}`);
+				next[key] = value;
+			}
+			if (input.status !== undefined)
+				next.status = next.decisionStatus = documentDecisionStatus("decision", input.status) ?? "proposed";
+			if (input.supersededBy !== undefined) {
+				if (typeof input.supersededBy !== "string") throw new RecordRefusedError("Invalid replacement decision.");
+				next.supersededBy = undefined;
+				let target = input.supersededBy.trim();
+				const seen = new Set([row.id]);
+				while (target) {
+					const other = resolveDecision(records, target);
+					if (seen.has(other.id))
+						throw new RecordRefusedError("Replacement decision cannot create a cycle or refer to itself.");
+					if (!next.supersededBy && (row.status === "rejected" || other.status === "rejected"))
+						throw new RecordRefusedError("Rejected decisions cannot be superseded or used as replacements.");
+					if (!next.supersededBy && (other.archived || !decisionReferenceKey(other.id)))
+						throw new RecordRefusedError("Choose an active independent decision.");
+					seen.add(other.id);
+					next.supersededBy ??= other.id;
+					target = other.supersededBy ?? "";
+				}
+			}
+			if (next.supersededBy && input.supersededBy !== undefined) next.status = next.decisionStatus = "superseded";
+			if (input.status !== undefined && next.status !== "superseded") next.supersededBy = undefined;
+			if (JSON.stringify(next) === JSON.stringify(row)) return row;
+			next.updatedDate = formatUtcTimestamp();
+			const saved = await this.fs.saveDecision(next);
+			if (await this.shouldAutoCommit(autoCommit))
+				await this.commitWrittenFile(`backlog: Edit decision ${row.id}`, [], this.fs.decisionFilePath(saved));
+			return saved;
+		});
+	}
+
+	async moveDecision(id: string, archive: boolean, expectedRevision?: string) {
+		return this.withCreateLock(async () => {
+			const row = resolveDecision(await this.allDecisions(true), id);
+			if (!decisionReferenceKey(row.id)) throw new RecordRefusedError("Migrate this legacy document first.");
+			assertRecordRevision("Decision", row, expectedRevision);
+			if (Boolean(row.archived) === archive)
+				throw new RecordRefusedError(archive ? "Decision already archived." : "Decision is not archived.");
+			const moved = { ...row, archived: archive };
+			const from = this.fs.decisionFilePath(row);
+			const to = this.fs.decisionFilePath(moved);
+			await this.moveRecordFile(from, to, () => new RecordRefusedError("Decision destination already exists."));
+			if (await this.shouldAutoCommit())
+				await this.commitWrittenFile(`backlog: ${archive ? "Archive " : "Restore "}${row.id}`, [from], to);
+			return moved;
+		});
+	}
+
+	async deleteDecision(id: string, expectedRevision?: string) {
+		const inspect = async () => {
+			const records = await this.allDecisions(true);
+			const row = resolveDecision(records, id);
+			if (!decisionReferenceKey(row.id) || !row.archived)
+				throw new RecordRefusedError("Archive the independent decision before deleting it.");
+			assertRecordRevision("Decision", row, expectedRevision);
+			const resolve = decisionIndex(records, this.fs.backlogDirName);
+			return { row, records, resolve };
+		};
+		return this.withVacatedIdCleanup(
+			{ id, kind: "decision" },
+			id,
+			async (cleanup) => {
+				const { row, records, resolve } = await inspect();
+				const linked = records.filter((d) => d.supersededBy && resolve(d.supersededBy) === row);
+				if (linked.some((other) => !decisionReferenceKey(other.id)))
+					throw new RecordRefusedError("Migrate linked legacy decisions before deleting this decision.");
+				const path = this.fs.decisionFilePath(row);
+				if (getRecordRevision(await Bun.file(path).text()) !== row.revision)
+					throw new RecordChangedError("Decision", id);
+				const written = await this.writeVacatedIdCleanup(cleanup);
+				for (const other of linked) {
+					await this.fs.saveDecision({ ...other, supersededBy: undefined, updatedDate: formatUtcTimestamp() });
+					written.filePaths.push(this.fs.decisionFilePath(other));
+				}
+				await unlink(path);
+				if (await this.shouldAutoCommit()) {
+					const paths = [path, this.fs.decisionFilePath({ ...row, archived: false }), ...written.filePaths];
+					for (const file of paths) await this.stageChangedPath(file);
+					await this.git.commitFiles(`backlog: Delete ${row.id}`, paths);
+				}
+				return { id: row.id, tasks: written.cleanedTaskIds, decisions: linked.map((d) => d.id) };
+			},
+			async () => {
+				const { row, resolve } = await inspect();
+				return decisionLinkChange((value) => (resolve(value) === row ? "" : undefined));
+			},
+		);
+	}
+
+	async migrateDecisions(expected?: string) {
+		const plan = await migrationPlan(this);
+		if (expected === undefined) return plan.preview;
+		if (expected !== plan.preview.revision) throw new RecordRefusedError("Migration changed. Preview again.");
+		const id = "decision-migration";
+		return this.withVacatedIdCleanup(
+			{ id, kind: "decision" },
+			id,
+			async (cleanup) => {
+				const apply = async () => {
+					const checked = await migrationPlan(this);
+					if (expected !== checked.preview.revision) throw new RecordRefusedError("Migration changed. Preview again.");
+					const sources: string[] = [];
+					const created: string[] = [];
+					const backups = new Map<string, string>();
+					const originals = new Map<string, string>();
+					let tasksStarted = false;
+					for (const task of vacatedIdCleanupTargets(cleanup))
+						if (task.filePath) backups.set(task.filePath, await Bun.file(task.filePath).text());
+					let paths: string[] = [];
+					try {
+						for (const { doc, record } of checked.records) {
+							const file = this.fs.documentFilePath(doc);
+							const content = await Bun.file(file).text();
+							if (getRecordRevision(content) !== doc.revision) throw new RecordChangedError("Document", doc.id);
+							const saved = await this.fs.saveDecision(record, content);
+							sources.push(file);
+							created.push(this.fs.decisionFilePath(saved));
+							originals.set(file, content);
+						}
+						tasksStarted = true;
+						paths = (await this.writeVacatedIdCleanup(cleanup)).filePaths;
+						for (const file of sources) {
+							const content = originals.get(file);
+							if (content === undefined || (await Bun.file(file).text()) !== content)
+								throw new RecordChangedError("Document", file);
+							await unlink(file);
+							backups.set(file, content);
+						}
+					} catch (error) {
+						if (tasksStarted) for (const [file, content] of backups) await Bun.write(file, content);
+						for (const file of created) await unlink(file);
+						throw error;
+					}
+					for (const { doc } of checked.records)
+						if (doc.path && !doc.archived) this.contentStore?.removeDocument(doc.path);
+					if (created.length && (await this.shouldAutoCommit())) {
+						const files = [...sources, ...created, ...paths];
+						for (const file of files) await this.stageChangedPath(file);
+						await this.git.commitFiles("backlog: Migrate decision documents", files);
+					}
+					return { ...checked.preview, applied: true };
+				};
+				const locked = plan.records.reduceRight<typeof apply>(
+					(run, { doc }) =>
+						() =>
+							this.fs.withDocumentLock(doc.id, run),
+					apply,
+				);
+				return locked();
+			},
+			async () => plan.change,
+		);
+	}
+
 	/** A decision owns its source link. No second write or change to the task's revision is needed. */
 	async promoteTaskAnswer(
 		taskId: string,
 		index: number,
 		edits: PromoteAnswerInput = {},
 		autoCommit?: boolean,
-	): Promise<Document> {
+	): Promise<Decision> {
 		if (!Number.isSafeInteger(index) || index < 1)
 			throw new RecordRefusedError("Question number must be a positive integer.");
 		const task = await this.loadWorkingCopyTask(taskId, true);
@@ -4840,11 +5142,11 @@ export class Core {
 				const question = current.questions?.find((q) => q.index === index);
 				if (!question?.answer)
 					throw new RecordRefusedError(`${current.id} Q${index} needs an answer before it can become a decision.`);
-				const docs = await this.decisionLibrary();
+				const docs = await this.allDecisions(true);
 				const matches = docs.filter((doc) => fromAnswer(doc, current, question));
 				if (matches.length > 1) throw new RecordRefusedError(`Multiple decisions refer to ${current.id} Q${index}.`);
 				if (matches[0]) {
-					findDocumentById(docs, matches[0].id, (doc) => this.fs.documentProjectPath(doc));
+					resolveDecision(docs, matches[0].id);
 					return matches[0];
 				}
 				const title = edits.title ?? question.body.split("\n")[0]?.slice(0, 120);
@@ -4852,12 +5154,7 @@ export class Core {
 				if (typeof title !== "string" || !title.trim() || typeof decision !== "string" || !decision.trim()) {
 					throw new RecordRefusedError("A decision title and text are required.");
 				}
-				const content = documentTemplate("decision", undefined, {
-					Background: question.body,
-					Decision: decision.trim(),
-					"Related tasks": `${current.id} · Q${index}`,
-				});
-				return this.allocateDocument({ title, content, type: "decision" }, autoCommit, {
+				return this.allocateDecision({ title, context: question.body, decision: decision.trim() }, autoCommit, {
 					taskId: current.id,
 					index,
 					askedAt: question.createdDate,

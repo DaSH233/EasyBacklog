@@ -32,9 +32,13 @@ function render(source: string) {
 	).window.document;
 }
 describe("record links", () => {
-	it("leaves retired decision IDs as text without backlinks", () => {
+	it("links independent decisions without confusing equal document numbers", () => {
 		const source = "decision-1 and #decision-02";
-		expect(render(source).querySelectorAll("a").length).toBe(0);
+		expect(Array.from(render(source).querySelectorAll("a")).map((a) => a.getAttribute("href"))).toEqual([
+			"/decisions/decision-1",
+			"/decisions/decision-2",
+		]);
+		expect(taskMentionsDocument({ ...task, description: source }, "decision-2")).toBe(true);
 		for (const key of ["doc-1", "doc-2"])
 			expect(taskMentionsDocument({ ...task, description: source }, key)).toBe(false);
 	});
@@ -61,8 +65,9 @@ describe("record links", () => {
 			expect(taskMentionsDocument({ ...task, description: source }, key)).toBe(false);
 	});
 	it("links decisions from compact task rows even without any task text", () => {
-		const row = { ...task, description: undefined, rowSummary: { acceptance: null, decisionReferences: ["DOC-01"] } };
+		const row = { ...task, description: undefined, rowSummary: { acceptance: null, decisionReferences: ["DOC-01","DECISION-2"] } };
 		expect(explicitlyReferencesDocument(row, "doc-1")).toBe(true);
+		expect(explicitlyReferencesDocument(row,"decision-2")).toBe(true);
 	});
 
 	it("does not guess titles for ambiguous canonical IDs", () => {

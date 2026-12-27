@@ -6,7 +6,7 @@ export function getRecordRevision(content: string): string {
 }
 
 export class RecordChangedError extends Error {
-	constructor(kind: "Task" | "Document", id: string) {
+	constructor(kind: "Task" | "Document" | "Decision", id: string) {
 		super(`${kind} ${id} has changed. Refresh and discard your edits before saving.`);
 		this.name = "RecordChangedError";
 	}
@@ -14,7 +14,7 @@ export class RecordChangedError extends Error {
 
 /** Compare the locked record with the version the editor opened, before changing any fields. */
 export function assertRecordRevision(
-	kind: "Task" | "Document",
+	kind: "Task" | "Document" | "Decision",
 	record: { id: string; revision?: string },
 	expectedRevision?: string,
 ): void {

@@ -650,6 +650,10 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.addDoc !== undefined ||
 			options.removeDoc !== undefined ||
 			options.clearDocs ||
+			options.decision !== undefined ||
+			options.addDecision !== undefined ||
+			options.removeDecision !== undefined ||
+			options.clearDecisions ||
 			options.modifiedFile !== undefined,
 	);
 }
@@ -2087,6 +2091,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
 		return [...soFar, value];
 	})
+	.option("--decision <id>", "attach an independent decision (repeatable)", createMultiValueAccumulator())
 	.option("--ref <reference>", "add reference URL or file path (can be used multiple times)", (value, previous) => {
 		const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
 		return [...soFar, value];
@@ -2183,6 +2188,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				dependencies,
 				references: parseDelimitedStringList(options.ref),
 				documentation: parseDelimitedStringList(options.doc),
+				decisions: parseDelimitedStringList(options.decision),
 				modifiedFiles: parseDelimitedStringList(options.modifiedFile),
 				parentTaskId: options.parent ? String(options.parent) : undefined,
 				priority: options.priority ? String(options.priority) : undefined,
@@ -2224,7 +2230,7 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 		{ name: "query", type: "String", description: "Fuzzy search text" },
 		{
 			name: "type",
-			type: choiceType(["task", "document"], { multiple: true }),
+			type: choiceType(["task", "document", "decision"], { multiple: true }),
 			description: "Result types",
 		},
 		{
@@ -2273,7 +2279,7 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 	],
 })
 	.description("search tasks and documents using the shared index")
-	.option("--type <type>", "limit results to type (task, document)", createMultiValueAccumulator())
+	.option("--type <type>", "limit results to type (task, document, decision)", createMultiValueAccumulator())
 	.option(
 		"--task-type <type>",
 		"filter task results by configured task type (repeatable or comma-separated)",
@@ -2332,13 +2338,13 @@ addListWindowOptions(searchCommand)
 		const rawTaskTypes = parseDelimitedStringList(options.taskType) ?? [];
 		const rawSearchProjects = parseDelimitedStringList(options.project) ?? [];
 		const rawTypes = options.type ? (Array.isArray(options.type) ? options.type : [options.type]) : undefined;
-		const allowedTypes: SearchResultType[] = ["task", "document"];
+		const allowedTypes: SearchResultType[] = ["task", "document", "decision"];
 		const types = rawTypes
 			? rawTypes
 					.map((value: string) => value.toLowerCase())
 					.filter((value: string): value is SearchResultType => {
 						if (!allowedTypes.includes(value as SearchResultType)) {
-							console.warn(`Ignoring unsupported type '${value}'. Supported: task, document`);
+							console.warn(`Ignoring unsupported type '${value}'. Supported: task, document, decision`);
 							return false;
 						}
 						return true;
@@ -2574,10 +2580,11 @@ function buildSearchFilterDescription(filters: {
 }
 
 /** Plain search output groups results by type, in this order and under these headings. */
-const SEARCH_RESULT_TYPES = ["task", "document"] as const;
+const SEARCH_RESULT_TYPES = ["task", "document", "decision"] as const;
 const SEARCH_RESULT_HEADINGS: Record<SearchResultType, string> = {
 	task: "Tasks:",
 	document: "Documents:",
+	decision: "Decisions:",
 };
 
 /**
@@ -2598,7 +2605,7 @@ function formatSearchResultRow(result: SearchResult): string {
 		const priorityText = task.priority ? ` [${task.priority.toUpperCase()}]` : "";
 		return `  ${task.id} - ${task.title}${statusText}${priorityText}${scoreText}`;
 	}
-	const { id, title } = result.document;
+	const { id, title } = result.type === "decision" ? result.decision : result.document;
 	return `  ${id} - ${title}${scoreText}`;
 }
 
@@ -3673,6 +3680,22 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	if (removeReferenceValues.length > 0) {
 		editArgs.removeReferences = removeReferenceValues;
 	}
+	if (
+		(options.clearDecisions && (options.decision || options.addDecision || options.removeDecision)) ||
+		(options.decision && (options.addDecision || options.removeDecision))
+	)
+		throw new Error("Use only one of --clear-decisions, --decision or add/remove flags.");
+	if (options.clearDecisions) editArgs.decisions = [];
+	for (const [key, raw] of [
+		["decisions", options.decision],
+		["addDecisions", options.addDecision],
+		["removeDecisions", options.removeDecision],
+	] as const) {
+		if (raw === undefined) continue;
+		const ids = parseDelimitedStringList(raw);
+		if (!ids?.length) throw new Error("Decision ID required.");
+		editArgs[key] = ids;
+	}
 	if (normalizedDocumentation) {
 		editArgs.documentation = normalizedDocumentation;
 	} else if (options.clearDocs) {
@@ -3928,6 +3951,10 @@ function configureEditCommand(cmd: Command) {
 			const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
 			return [...soFar, value];
 		})
+		.option("--decision <id>", "replace attached decisions", createMultiValueAccumulator())
+		.option("--add-decision <id>", "attach a decision", createMultiValueAccumulator())
+		.option("--remove-decision <id>", "detach a decision", createMultiValueAccumulator())
+		.option("--clear-decisions", "detach all decisions")
 		.option(
 			"--ref <reference>",
 			"replace all references (comma-separated or repeatable; cannot combine with --add-ref/--remove-ref), use --clear-refs to clear",
@@ -4555,6 +4582,7 @@ draftCmd
 	)
 	.option("-s, --status <status>")
 	.option("-l, --labels <labels>", "add draft labels (comma-separated or repeatable)", createMultiValueAccumulator())
+	.option("--decision <id>", "attach an independent decision (repeatable)", createMultiValueAccumulator())
 	.action(async (title: string, options) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
@@ -4565,6 +4593,7 @@ draftCmd
 				description: options.description || options.desc ? String(options.description || options.desc) : undefined,
 				status: "Draft",
 				assignee: parseClearableStringList(options.assignee),
+				decisions: parseDelimitedStringList(options.decision),
 				labels: parseDelimitedStringList(options.labels),
 			});
 			console.log(`Created draft ${task.id}`);

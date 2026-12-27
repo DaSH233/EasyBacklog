@@ -1,5 +1,13 @@
 import Fuse, { type FuseResult, type FuseResultMatch } from "fuse.js";
-import type { Document, SearchMatch, SearchOptions, SearchResult, SearchResultType, Task } from "../types/index.ts";
+import type {
+	Decision,
+	Document,
+	SearchMatch,
+	SearchOptions,
+	SearchResult,
+	SearchResultType,
+	Task,
+} from "../types/index.ts";
 import {
 	buildTaskSearchFields,
 	createTaskFilterMatcher,
@@ -18,7 +26,10 @@ const EMPTY_TASK_SEARCH_FIELDS: Omit<TaskSearchFields, "title" | "bodyText" | "i
 	modifiedFiles: [],
 };
 
-type SearchEntity = { type: "task"; task: Task } | { type: "document"; document: Document };
+type SearchEntity =
+	| { type: "task"; task: Task }
+	| { type: "document"; document: Document }
+	| { type: "decision"; decision: Decision };
 type IndexedEntity = SearchEntity & TaskSearchFields;
 
 export class SearchService {
@@ -28,6 +39,18 @@ export class SearchService {
 	private fuse: Fuse<IndexedEntity> | null = null;
 	private collection: SearchEntity[] = [];
 	private version = 0;
+	private decisions: Decision[] = [];
+	setDecisions(rows: Decision[]) {
+		if (
+			rows.length === this.decisions.length &&
+			rows.every((row, i) => row.path === this.decisions[i]?.path && row.revision === this.decisions[i]?.revision)
+		)
+			return;
+		this.decisions = rows;
+		this.collection = this.collection.filter((e) => e.type !== "decision");
+		this.collection.push(...rows.map((decision) => ({ type: "decision" as const, decision })));
+		this.fuse = null;
+	}
 
 	constructor(private readonly store: ContentStore) {}
 
@@ -65,7 +88,9 @@ export class SearchService {
 		const { query = "", limit, types, filters } = options;
 
 		const trimmedQuery = query.trim();
-		const allowedTypes = new Set<SearchResultType>(types && types.length > 0 ? types : ["task", "document"]);
+		const allowedTypes = new Set<SearchResultType>(
+			types && types.length > 0 ? types : ["task", "document", "decision"],
+		);
 		const matchesTaskFilters = createTaskFilterMatcher(filters ?? {});
 
 		if (trimmedQuery === "") {
@@ -77,7 +102,7 @@ export class SearchService {
 		this.fuse ??= new Fuse(
 			this.collection.map((entity): IndexedEntity => {
 				if (entity.type === "task") return { ...entity, ...buildTaskSearchFields(entity.task) };
-				const { id, title, rawContent } = entity.document;
+				const { id, title, rawContent } = entity.type === "decision" ? entity.decision : entity.document;
 				return { ...entity, ...EMPTY_TASK_SEARCH_FIELDS, id, title, bodyText: rawContent ?? "" };
 			}),
 			{ ...TASK_SEARCH_FUSE_OPTIONS, includeMatches: true },
@@ -129,6 +154,7 @@ export class SearchService {
 	private applySnapshot(tasks: Task[], documents: Document[]): void {
 		this.collection = [
 			...tasks.map((task): SearchEntity => ({ type: "task", task })),
+			...this.decisions.map((decision): SearchEntity => ({ type: "decision", decision })),
 			...documents.map((document): SearchEntity => ({ type: "document", document })),
 		];
 		this.fuse = null;
@@ -163,6 +189,7 @@ export class SearchService {
 			};
 		}
 
+		if (entity.type === "decision") return { type: "decision", score, matches, decision: entity.decision };
 		return {
 			type: "document",
 			score,

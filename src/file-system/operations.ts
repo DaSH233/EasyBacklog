@@ -14,10 +14,16 @@ import {
 import { recordWorkflowChange } from "../core/workflow-history.ts";
 import { GitOperations } from "../git/operations.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
-import { parseDocument, parseMilestone, parseTask, TaskDependenciesParseError } from "../markdown/parser.ts";
-import { serializeDocument, serializeTask } from "../markdown/serializer.ts";
+import {
+	parseDecision,
+	parseDocument,
+	parseMilestone,
+	parseTask,
+	TaskDependenciesParseError,
+} from "../markdown/parser.ts";
+import { serializeDecision, serializeDocument, serializeTask } from "../markdown/serializer.ts";
 import { taskWithDetails } from "../markdown/task-body.ts";
-import type { BacklogConfig, Document, Milestone, Task, TaskListFilter } from "../types/index.ts";
+import type { BacklogConfig, Decision, Document, Milestone, Task, TaskListFilter } from "../types/index.ts";
 import { normalizeChecklistText } from "../utils/acceptance-criteria.ts";
 import type { BacklogConfigSource } from "../utils/backlog-directory.ts";
 import {
@@ -414,6 +420,13 @@ export class FileSystem {
 	}
 	get archiveMilestonesDir(): string {
 		return join(this.resolvedBacklogDir, DEFAULT_DIRECTORIES.ARCHIVE_MILESTONES);
+	}
+
+	get decisionsDir() {
+		return join(this.backlogDir, "decisions");
+	}
+	get archiveDecisionsDir() {
+		return join(this.backlogDir, "archive", "decisions");
 	}
 
 	get docsDir(): string {
@@ -1527,6 +1540,50 @@ export class FileSystem {
 			}
 		}
 		return { duplicates, unreadable, drifted };
+	}
+
+	decisionFilePath(record: Pick<Decision, "id" | "title" | "archived" | "path">) {
+		const name = requireRecordFilename(
+			record.path ?? `${record.id} - ${this.sanitizeFilename(record.title)}.md`,
+			"Decision",
+		);
+		return join(record.archived ? this.archiveDecisionsDir : this.decisionsDir, name);
+	}
+	async listDecisions(archived = false, unreadable?: string[]) {
+		const dir = archived ? this.archiveDecisionsDir : this.decisionsDir;
+		const entries = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
+			if (e.code === "ENOENT") return [];
+			throw e;
+		});
+		const results: Decision[] = [];
+		for (const file of entries) {
+			if (
+				!file.isFile() ||
+				file.name.startsWith(".") ||
+				!file.name.endsWith(".md") ||
+				file.name.toLowerCase() === "readme.md"
+			)
+				continue;
+			try {
+				const record = parseDecision(await Bun.file(join(dir, file.name)).text());
+				if (!/^decision-\d+$/i.test(record.id)) throw new Error("Invalid decision ID");
+				results.push({ ...record, path: file.name, ...(archived && { archived }) });
+			} catch {
+				unreadable?.push(file.name);
+			}
+		}
+		return results;
+	}
+	async saveDecision(record: Decision, legacySource?: string) {
+		const path = this.decisionFilePath(record);
+		const previous = record.path ? path : undefined;
+		const original = legacySource ?? (previous ? await Bun.file(previous).text() : "");
+		if (previous && parseDecision(original).revision !== record.revision)
+			throw new Error("Decision changed before save.");
+		const content = serializeDecision(record, original, legacySource !== undefined);
+		const saved = parseDecision(content);
+		await this.writeRecordFile(path, content, previous);
+		return { ...saved, path: basename(path), ...(record.archived && { archived: true }) };
 	}
 
 	// Document operations
