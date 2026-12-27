@@ -26,7 +26,8 @@ jobs:
             test_workers: 2
           - os: macos-26-intel
             test_profile: platform
-            test_workers: 4
+            # Concurrent CLI startups can exhaust the launcher fixture's readiness window on Intel.
+            test_workers: 1
           - os: windows-latest
             test_profile: platform
             test_workers: 2
