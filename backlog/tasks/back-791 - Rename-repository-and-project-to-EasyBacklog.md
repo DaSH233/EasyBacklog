@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@Codex'
 created_date: '2026-10-25T09:02:00Z'
-updated_date: '2026-12-28T11:59:00Z'
+updated_date: '2026-12-28T12:15:00Z'
 labels: []
 dependencies: []
 references:
@@ -13,6 +13,8 @@ references:
     https://github.com/DaSH233/EasyBacklog/commit/94f70c81fd979129aaaaa0131eedcd67ac3352cd
   - >-
     https://github.com/DaSH233/EasyBacklog/commit/0953bb4ed11c1c89a4bb0911509a0c910e9e5024
+  - >-
+    https://github.com/DaSH233/EasyBacklog/commit/c9316c4062e052934497a58ef25281679ae5fa62
 modified_files:
   - backlog/config.yml
 ordinal: 401000
