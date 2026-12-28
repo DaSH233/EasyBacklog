@@ -262,17 +262,14 @@ easybacklog/
 
 ## Release
 
-CI runs on pull requests and manual dispatch. A push alone skips CI, while
-pushing new commits to an open pull request triggers its checks. CI tests run on
-Linux, Windows and macOS Intel. The shared `.github/workflows/binaries.yml`
-builds and smoke-tests the CLI, browser and MCP on Linux and Windows (x64 and
-ARM64) and macOS Intel. Release previews and formal releases also run the same
-checks on macOS ARM64. Only those runs assemble all six binaries and verify
-`SHA256SUMS`.
+Manual releases work with CI disabled. Both previews and formal releases use
+`.github/workflows/binaries.yml` to build and smoke-test the CLI, browser and
+MCP on Linux, Windows and macOS (x64 and ARM64). The workflow assembles all six
+binaries and verifies `SHA256SUMS`.
 
-1. Run `gh workflow run ci.yml -R DaSH233/EasyBacklog --ref main` and verify the [CI run](https://github.com/DaSH233/EasyBacklog/actions/workflows/ci.yml) succeeds for the exact commit to release. If `main` changes, run CI again for its new tip.
+1. Confirm that the approved commit is the current tip of `main`.
 2. On [GitHub Release](https://github.com/DaSH233/EasyBacklog/actions/workflows/release.yml), select `main`, enter a new stable `vMAJOR.MINOR.PATCH` and leave `publish` unchecked. Review the `github-release-preview` artifact and Chinese notes. The first release uses the project overview. Subsequent notes use first-parent changes since the last stable tag.
-3. Only when authorized to publish, rerun the workflow with the same tag and `publish` checked. The publishing job requires the exact current tip of `main`, successful CI for that SHA, and a fresh tag. The GitHub Release creates the tag at the tested commit. It includes all six binaries and `SHA256SUMS`.
+3. Only when authorized to publish, run the workflow again with the same tag and `publish` checked. If `main` changed after the preview, review a new preview first. The publishing job verifies that the commit is still the tip of `main` and the tag is unused. It creates the tag at that commit and publishes all six binaries and `SHA256SUMS`.
 4. Verify the published assets and version sync on `main`. If sync fails, check the Release before attempting any recovery. Never move an existing release tag.
 
 The version is embedded at build time. Do not bump the root version manually or

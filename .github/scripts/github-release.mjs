@@ -12,13 +12,6 @@ export function releaseVersion(tag) {
 	return tag.slice(1);
 }
 
-export function checkCI(result, sha) {
-	const run = result.workflow_runs?.[0];
-	if (!run || run.head_branch !== "main" || run.head_sha !== sha ||
-		!["push","workflow_dispatch"].includes(run.event) || run.status !== "completed" || run.conclusion !== "success")
-		throw new Error("The latest main CI run must have passed for this exact commit");
-}
-
 const files = ["linux", "darwin", "windows"].flatMap(os =>
 	["x64", "arm64"].map(cpu => "backlog-" + os + "-" + cpu + (os === "windows" ? ".exe" : "")));
 
@@ -63,9 +56,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 	switch (process.argv[2]) {
 		case "version":
 			console.log(version);
-			break;
-		case "check-ci":
-			checkCI(JSON.parse(readFileSync(0, "utf8")), GITHUB_SHA);
 			break;
 		case "prepare": {
 			const sha = git("rev-parse", "HEAD");

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { checkCI, checksums, releaseNotes, releaseVersion } from "../../.github/scripts/github-release.mjs";
+import { checksums, releaseNotes, releaseVersion } from "../../.github/scripts/github-release.mjs";
 import { checkPackage, checkPlatforms, checkSource } from "../../.github/scripts/release-guard.mjs";
 
 const sha = "a".repeat(40);
@@ -92,26 +92,14 @@ it("keeps macOS ARM64 out of routine CI and requires all six builds for previews
 	expect(matrix.jobs.verify.needs).toEqual(["build", "build-macos-arm64"]);
 	expect(JSON.stringify(matrix.jobs.build.steps)).toContain("smoke-compiled-build.ts");
 	expect(JSON.stringify([ci, release, matrix])).not.toMatch(/npm publish|id-token|--force-with-lease/);
-	expect(JSON.stringify(release.jobs.publish.steps)).toContain("check-ci");
+	expect(JSON.stringify([release, matrix])).not.toMatch(/ci\.yml|check-ci|actions\/(workflows|runs)\//);
+	const publish = release.jobs.publish.steps.map(({ run }: { run?: string }) => run).join("\n");
+	expect(publish).toContain('git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG"');
+	expect(publish).toContain('test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"');
+	expect(publish).toContain("sha256sum --strict --check SHA256SUMS");
+	expect(publish).toContain('gh release create "$RELEASE_TAG" --target "$GITHUB_SHA"');
 });
-it("rejects stale, missing or failed CI and invalid tags", () => {
-	const run = {
-		event: "workflow_dispatch",
-		head_branch: "main",
-		head_sha: sha,
-		status: "completed",
-		conclusion: "success",
-	};
-	checkCI({ workflow_runs: [run] }, sha);
-	for (const delta of [
-		{ head_sha: "other" },
-		{ event: "pull_request" },
-		{ head_branch: "topic" },
-		{ status: "queued" },
-		{ conclusion: "failure" },
-	])
-		expect(() => checkCI({ workflow_runs: [{ ...run, ...delta }, run] }, sha)).toThrow();
-	expect(() => checkCI({ workflow_runs: [] }, sha)).toThrow();
+it("accepts only stable release tags", () => {
 	expect(releaseVersion(tag)).toBe(version);
 	for (const bad of ["1.2.3", "v01.2.3", "v1.2.3-rc", "v1.0.0\nother"]) expect(() => releaseVersion(bad)).toThrow();
 });

@@ -105,7 +105,7 @@ jobs:
         with:
           name: github-release-preview
           path: binaries
-      - name: Require successful CI on this main commit and publish verified assets
+      - name: Verify the main commit and publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -115,8 +115,6 @@ jobs:
             exit 1
           fi
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&head_sha=$GITHUB_SHA&per_page=1" \
-            | node .github/scripts/github-release.mjs check-ci
           (cd binaries && sha256sum --strict --check SHA256SUMS)
           gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "EasyBacklog $RELEASE_TAG" \
             --notes-file binaries/RELEASE_NOTES.md binaries/backlog-* binaries/SHA256SUMS
