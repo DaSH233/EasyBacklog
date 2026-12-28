@@ -262,7 +262,8 @@ easybacklog/
 
 ## Release
 
-Manual releases work with CI disabled. Both previews and formal releases use
+CI runs on pull requests and manual dispatch. A push to `main` alone skips CI.
+Manual releases run independently of CI. Both previews and formal releases use
 `.github/workflows/binaries.yml` to build and smoke-test the CLI, browser and
 MCP on Linux, Windows and macOS (x64 and ARM64). The workflow assembles all six
 binaries and verifies `SHA256SUMS`.
